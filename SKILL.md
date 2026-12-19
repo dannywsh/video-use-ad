@@ -686,6 +686,7 @@ The rules here are production standards, not taste. For ordinary goods, product/
 - **风格**：多放动漫梗，引起 ACG 爱好者共鸣；结合素材文件夹中的效果图介绍商品本身；结合动漫设定展开（设定信息查 moegirl）。普通商品优先写设定、外观、动作、服装、表情和氛围；数码电子等功能型产品可重点写有事实支撑的功能卖点和技术参数，并允许以技术参数为叙事中心。口播覆盖 `stills_inventory.md` 里「上镜」和「只取信息」的相关内容，不讲「弃用」条目；普通商品不播报材质等属性，数码及功能型商品依对应类型要求使用技术参数。
 - **表达**：必须口语化，只讲这件商品；像朋友分享一个喜欢的角色/造型，句子短而顺，避免说明书式罗列和生硬的“商品页标注”“具体规则以商品页为准”。用具体画面细节带出感受，再用一句简短的点击引导收尾。促销只选最值得说的一点；有券可说“有优惠券”，宝箱/抽奖可说“有机会中/抽到”，但不得写成保证人人可领或必中奖。活动未开始时不写成已经生效，可提醒观众先加入购物车、届时符合活动条件再享受优惠。口播篇幅按用户给出的成片时长写，不自行改成别的长度；**禁止**出现逻辑总结类词语（如"总之""综上所述""最后总结一下"）；**禁止分点列条**。对外用词见 [对外文本禁词](#对外文本禁词硬性)。
 - **数字**：促销门槛、优惠金额和作品设定等需要播报的数字使用阿拉伯数字，禁止写成中文数字；普通商品不播报尺寸、规格等商品参数，商品标价默认不写。数码电子等功能型产品可以讲经商品事实支持的功能与技术参数，参数中的数字同样用阿拉伯数字并保留原有量化符号。口语虚词如「一个」「一下」保持汉字。送入 TTS 的文案和烧录字幕都必须保留分数线，禁止把「1/7」改成「17」或「1 7」。
+- **面向字幕的分句节奏**：撰写口播文案时就为单行字幕留好呼吸口——每个逗号/句末标点之间的自然分句尽量控制在 **8–16 字**（竖屏赏视频 **6–14 字**），避免写超过 18 字不带标点的长从句；过长修饰语优先拆成两个承接自然的短句，避免把专有名词、作品名或 `1/7` 等数量表达卡在行尾产生孤字。
 
 ### 视频规格
 
@@ -716,17 +717,19 @@ The rules here are production standards, not taste. For ordinary goods, product/
 
 - **生成脚本（硬性）**：
 
+  优先使用 **LLM 语义断行稿（推荐）**：拿到最终送入 TTS 的定稿文案与词级转写后，由当前 LLM 通读一遍定稿文案，**不改动任何一个字、标点语义或语序**，仅按中文自然语义与观感节奏把每条单行字幕排成一行，写入 `<edit>/subtitles_lines.txt`（每行 ≤18 字，赏视频 ≤16 字；优先断在自然停顿、分句或连词前；避免把词组或 `1/7`、`《作品名》` 拦腰拆开；避免出现 `18 + 2` 这类孤字尾行）。再执行：
+
   ```bash
   python "<skill_root>/helpers/transcribe.py" <最终口播音频> --edit-dir <edit> --provider paraformer
-  python "<skill_root>/helpers/build_tts_subtitles.py" <最终送入TTS的文案文件> <最终音频的词级转写JSON> -o <master.srt> --max-chars 18 --min-chars 8
-  python "<skill_root>/helpers/verify_tts_subtitles.py" <最终送入TTS的文案文件> <master.srt> --max-chars 18
+  python "<skill_root>/helpers/build_tts_subtitles.py" <最终送入TTS的文案文件> <最终音频的词级转写JSON> --lines-file <edit>/subtitles_lines.txt -o <master.srt> --max-chars 18 --min-chars 8
+  python "<skill_root>/helpers/verify_tts_subtitles.py" <最终送入TTS的文案文件> <master.srt> --max-chars 18 --semantic-lines
   python "<skill_root>/helpers/ad_subtitles.py" <mixed.mp4> <master.srt> -o <final.mp4> --primary-colour <ASS颜色>
   ```
 
-  口播转写在「TTS 配音与词级转写」阶段已完成；音频未改则直接复用 `transcripts/` 缓存，禁止重跑。广告流程禁止对 TTS 成片使用 `render.py --build-subtitles`，该路径会采用 ASR 文本。`verify_tts_subtitles.py` 失败即禁止烧录（Hard Rule 13）。
+  若省略 `--lines-file`，`build_tts_subtitles.py` 会退回到自动断句模式（标点 → 强停顿 `>=0.30s` → 中英/空格边界 → 均衡中点回退，优先轻停顿 `>=0.15s`），验收时相应去掉 `--semantic-lines`。口播转写在「TTS 配音与词级转写」阶段已完成；音频未改则直接复用 `transcripts/` 缓存，禁止重跑。广告流程禁止对 TTS 成片使用 `render.py --build-subtitles`，该路径会采用 ASR 文本。`verify_tts_subtitles.py` 失败即禁止烧录（Hard Rule 13）。
 - **锁定样式（1080p 基准，按成片高度缩放）**：Hiragino Sans GB W6，`FontSize=72`，`Spacing=1`，`Outline=3`（四周细描边），`Shadow=0`，`WrapStyle=2`，`MarginV=8`，左右 `MarginL/R=64`。烧录时必须同时带上 `PlayResX=<视频宽>` 和 `PlayResY=<视频高>`；720p / 4K 由 helper 自动缩放，不要手填。Linux 或未安装冬青黑体时，只允许把 `FontName` 换成 `Noto Sans SC`。
-- **单行（硬性）**：每条字幕必须只有一行。`--max-chars 18` 按**语义断句**切分：断点只允许落在句读标点（`。！？；` 必断，`，、` 优先断）之后，字幕永远不会在一句话中间被裁断；只有当单个分句自身超过 18 字时，才在拉丁/中文边界或空格处退让硬切。`--min-chars 8` 用于把过短的尾句前移，避免出现「孤字行」。禁止一条里出现换行。烧录用 `WrapStyle=2`，即使文本偏长也不许折成两行。
-- **断句验收**：`verify_tts_subtitles.py` 除文本等价、单行、字数上限外，还会校验**每个断点都必须落在分句边界上**（单分句超长导致的硬切除外），并打印行长分布。断点跑偏即失败，禁止烧录。
+- **单行（硬性）**：每条字幕必须只有一行，不超过 `--max-chars 18`（赏视频 16）。使用 `--lines-file` 时，工具会逐字核对 LLM 断行稿与最终 TTS 文案等价，并拒绝超长行（不静默硬切，需由 LLM 重新调整该行断点）。自动模式按**语义断句**切分：断点优先落在句读标点（`。！？；` 必断，`，、` 优先断）之后；只有当单个分句自身超过 18 字时，才按停顿、中英/空格边界或均衡中点回退切分。`--min-chars 8` 用于把过短的尾句前移，避免出现「孤字行」。禁止一条里出现换行。烧录用 `WrapStyle=2`，即使文本偏长也不许折成两行。
+- **断句验收**：`verify_tts_subtitles.py` 校验文本逐字等价、单行与字数上限，并打印行长分布与短行（<4 字）提示；自动模式额外校验断点必须落在分句边界上，`--semantic-lines` 模式允许 LLM 在长句内做更自然的语义换行。失败即禁止烧录。
 - **颜色与对比度**：默认白色 `&H00FFFFFF`。若产品有指定高亮色，用 `--primary-colour` 覆盖，必须仍是高亮度浅色；禁止低亮度或接近画面暗部的颜色。抽查首帧、中段、尾帧确认可读。粉色 `&H00FF8FCF` 只是可选强调色，不是默认字幕色。
 - **特效**：只用四周细描边；**不使用**底框、投影阴影、弹跳或花哨特效。
 - **烧录顺序**：必须在所有画面、转场和叠加层完成后**最后烧录**，确保始终位于最上层不被遮挡（Hard Rule 1）。

@@ -26,6 +26,8 @@ MIN_CUE_DURATION_S = 0.35
 # A real speech gap at or above this threshold inside an overlong unpunctuated
 # clause is preferred as a split point before falling back to character counting.
 PAUSE_BREAK_S = 0.30
+# Lighter breathing pause used as a tie-breaker during balanced fallback splits.
+SOFT_PAUSE_BREAK_S = 0.15
 
 
 def normalized_characters(text: str) -> str:
@@ -178,18 +180,51 @@ def _normalized_offset_to_text_index(text: str, target_norm_offset: int) -> int 
     return None
 
 
+def _balanced_cut_index(
+    text: str, start: int, limit: int, soft_pause_positions: list[int]
+) -> int:
+    """Choose a balanced fallback split instead of stranding a 1–3 char stub.
+
+    When an unpunctuated Chinese run exceeds the line budget with no strong pause or
+    script boundary, cut near the midpoint (preferring a light breath pause if one
+    sits close to the middle) so e.g. 20 chars become 10 + 10 rather than 18 + 2.
+    """
+    remaining_norm = len(normalized_characters(text[start:]))
+    max_norm = len(normalized_characters(text[start:limit]))
+    target_norm = (remaining_norm + 1) // 2
+    candidates = [pos for pos in soft_pause_positions if start < pos <= limit]
+    if candidates:
+        def _dist(pos: int) -> int:
+            return abs(len(normalized_characters(text[start:pos])) - target_norm)
+
+        best = min(candidates, key=_dist)
+        if _dist(best) <= 4:
+            return best
+    if remaining_norm <= 2 * max_norm:
+        cut = start
+        seen = 0
+        for idx in range(start, limit):
+            seen += len(normalized_characters(text[idx]))
+            cut = idx + 1
+            if seen >= target_norm:
+                break
+        return cut
+    return limit
+
+
 def split_overlong_caption(
     text: str,
     maximum_characters: int,
     pause_norm_offsets: set[int] | None = None,
+    soft_pause_norm_offsets: set[int] | None = None,
 ) -> list[str]:
     """Hard-split one caption so no piece exceeds the single-line budget.
 
     Input: caption text, max normalized characters, and optional normalized-character
     offsets (relative to `text`) where the narrator paused in the audio.
     Returns: one or more pieces, cut at an ASR pause boundary first when one fits
-    inside the budget, then at a Latin/CJK or space boundary, and finally at the
-    character limit.
+    inside the budget, then at a Latin/CJK or space boundary, and finally at a
+    balanced midpoint (preferring a light pause near the middle).
     """
     if maximum_characters < 1:
         raise ValueError("maximum_characters must be >= 1")
@@ -200,6 +235,11 @@ def split_overlong_caption(
     pause_positions = sorted(
         pos
         for offset in (pause_norm_offsets or set())
+        if (pos := _normalized_offset_to_text_index(text, offset)) is not None
+    )
+    soft_pause_positions = sorted(
+        pos
+        for offset in (soft_pause_norm_offsets or set())
         if (pos := _normalized_offset_to_text_index(text, offset)) is not None
     )
     pieces: list[str] = []
@@ -220,15 +260,48 @@ def split_overlong_caption(
             (position for position in safe if start < position <= limit),
             default=None,
         )
-        cut = (
-            pause_candidate
-            if pause_candidate is not None
-            else (safe_candidate if safe_candidate is not None else limit)
-        )
+        if pause_candidate is not None:
+            cut = pause_candidate
+        elif safe_candidate is not None:
+            cut = safe_candidate
+        else:
+            cut = _balanced_cut_index(text, start, limit, soft_pause_positions)
         pieces.append(text[start:cut].strip())
         start = cut
     pieces.append(text[start:].strip())
     return [piece for piece in pieces if normalized_characters(piece)]
+
+
+def load_semantic_lines(lines_text: str, script: str, maximum_characters: int) -> list[str]:
+    """Validate and return LLM-curated semantic caption lines.
+
+    Every non-empty line becomes one caption cue. Spoken text must match `script`
+    verbatim after punctuation/spacing normalization, and no line may exceed
+    `maximum_characters` so the LLM retains full control over phrasing breaks
+    without triggering silent mid-word cuts.
+    """
+    lines = [line.strip() for line in lines_text.splitlines() if line.strip()]
+    if not lines:
+        raise ValueError("semantic lines file is empty")
+    expected = normalized_characters(script)
+    actual = "".join(normalized_characters(line) for line in lines)
+    if expected != actual:
+        limit = 120
+        raise ValueError(
+            "semantic lines file does not match the final TTS script verbatim.\n"
+            f"script: {expected[:limit]}\n"
+            f"lines:  {actual[:limit]}"
+        )
+    for index, line in enumerate(lines, 1):
+        length = len(normalized_characters(line))
+        if length == 0:
+            raise ValueError(f"semantic line {index} has no spoken characters: {line!r}")
+        if length > maximum_characters:
+            raise ValueError(
+                f"semantic line {index} exceeds {maximum_characters} characters "
+                f"({length}): {line!r}"
+            )
+    return lines
 
 
 def build_caption_chunks(
@@ -236,20 +309,22 @@ def build_caption_chunks(
     maximum_characters: int,
     minimum_characters: int,
     pause_norm_offsets: set[int] | None = None,
+    soft_pause_norm_offsets: set[int] | None = None,
 ) -> list[str]:
     """Turn the approved script into on-screen caption chunks.
 
     Input: approved script, per-line budget, and optional script-wide normalized
     character offsets where the audio has a speech pause >= PAUSE_BREAK_S.
     Returns: ordered chunks whose breaks sit on clause or sentence boundaries,
-    falling back to an audio-pause or Latin/CJK cut only for a single clause longer
-    than the budget.
+    falling back to an audio-pause, Latin/CJK cut, or balanced midpoint split
+    only for a single clause longer than the budget.
     """
     if minimum_characters > maximum_characters:
         raise ValueError("minimum_characters must not exceed maximum_characters")
     chunks: list[str] = []
     norm_cursor = 0
     all_pauses = pause_norm_offsets or set()
+    all_soft_pauses = soft_pause_norm_offsets or set()
     for group in group_segments(script_segments(script), maximum_characters, minimum_characters):
         group_text = "".join(text for text, _ in group)
         group_norm_len = len(normalized_characters(group_text))
@@ -258,8 +333,15 @@ def build_caption_chunks(
             for offset in all_pauses
             if norm_cursor < offset < norm_cursor + group_norm_len
         }
+        local_soft_pauses = {
+            offset - norm_cursor
+            for offset in all_soft_pauses
+            if norm_cursor < offset < norm_cursor + group_norm_len
+        }
         chunks.extend(
-            split_overlong_caption(group_text, maximum_characters, local_pauses)
+            split_overlong_caption(
+                group_text, maximum_characters, local_pauses, local_soft_pauses
+            )
         )
         norm_cursor += group_norm_len
     return chunks
@@ -347,10 +429,12 @@ def build_srt(
     words: list[dict],
     maximum_characters: int,
     minimum_characters: int = 1,
+    semantic_lines: str | None = None,
 ) -> str:
     """Create a verbatim-script SRT using ASR timestamps only.
 
-    Input: final TTS script, word-level ASR words and caption length limits.
+    Input: final TTS script, word-level ASR words, caption length limits, and an
+    optional LLM-curated semantic line-break text (one cue per line).
     Returns: complete UTF-8 SRT content with one semantic line per cue, never with
     two cues on screen at the same time, and extending sub-0.35s cues when space
     before the next cue allows.
@@ -364,8 +448,22 @@ def build_srt(
     for word_index, word in enumerate(spoken_words):
         asr_char_to_word.extend([word_index] * len(normalized_characters(word["text"])))
     source_normalized, mapping = source_to_asr_positions(script, spoken_words)
-    pause_offsets = detect_pause_offsets(mapping, asr_char_to_word, spoken_words)
-    chunks = build_caption_chunks(script, maximum_characters, minimum_characters, pause_offsets)
+    if semantic_lines is not None:
+        chunks = load_semantic_lines(semantic_lines, script, maximum_characters)
+    else:
+        pause_offsets = detect_pause_offsets(
+            mapping, asr_char_to_word, spoken_words, PAUSE_BREAK_S
+        )
+        soft_pause_offsets = detect_pause_offsets(
+            mapping, asr_char_to_word, spoken_words, SOFT_PAUSE_BREAK_S
+        )
+        chunks = build_caption_chunks(
+            script,
+            maximum_characters,
+            minimum_characters,
+            pause_offsets,
+            soft_pause_offsets,
+        )
     cursor = 0
     previous_end = 0.0
     raw_cues: list[tuple[float, float, str]] = []
@@ -434,15 +532,29 @@ def main() -> None:
         default=8,
         help="Preferred minimum characters per cue; a shorter stub is merged forward",
     )
+    parser.add_argument(
+        "--lines-file",
+        type=Path,
+        default=None,
+        help="Optional LLM-curated caption file (one cue per line, verbatim match to script)",
+    )
     args = parser.parse_args()
     script = args.script.read_text(encoding="utf-8").strip()
     transcript = json.loads(args.transcript.read_text(encoding="utf-8"))
+    semantic_lines = args.lines_file.read_text(encoding="utf-8") if args.lines_file else None
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(
-        build_srt(script, transcript.get("words", []), args.max_chars, args.min_chars),
+        build_srt(
+            script,
+            transcript.get("words", []),
+            args.max_chars,
+            args.min_chars,
+            semantic_lines=semantic_lines,
+        ),
         encoding="utf-8",
     )
-    print(f"master SRT → {args.output} (verbatim final TTS script)")
+    mode = "LLM semantic lines" if semantic_lines is not None else "auto clause split"
+    print(f"master SRT → {args.output} (verbatim final TTS script, {mode})")
 
 
 if __name__ == "__main__":

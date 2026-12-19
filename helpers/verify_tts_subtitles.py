@@ -133,6 +133,16 @@ def caption_summary(srt: str) -> str:
     )
 
 
+def short_cue_warnings(srt: str, min_warn_chars: int = 4) -> list[str]:
+    """Return advisory warnings for very short cues that may flash on screen."""
+    warnings: list[str] = []
+    for index, body in enumerate(srt_caption_bodies(srt), 1):
+        length = spoken_length(body)
+        if 0 < length < min_warn_chars:
+            warnings.append(f"cue {index} is very short ({length} chars): {body!r}")
+    return warnings
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Fail unless the final TTS script and SRT text are exactly equivalent."
@@ -145,20 +155,36 @@ def main() -> None:
         default=18,
         help="Maximum normalized characters per cue; ad burns use 18",
     )
+    parser.add_argument(
+        "--semantic-lines",
+        action="store_true",
+        help="Allow LLM-curated semantic breaks (still enforces verbatim match, single line, and max-chars)",
+    )
     args = parser.parse_args()
     script_text = args.script.read_text(encoding="utf-8").strip()
     srt_text = args.srt.read_text(encoding="utf-8")
     try:
         assert_script_matches_srt(script_text, srt_text)
         assert_single_line_cues(srt_text, args.max_chars)
-        cue_count = assert_breaks_land_on_clauses(script_text, srt_text, args.max_chars)
+        if args.semantic_lines:
+            cue_count = len(srt_caption_bodies(srt_text))
+        else:
+            cue_count = assert_breaks_land_on_clauses(script_text, srt_text, args.max_chars)
     except ValueError as exc:
         sys.exit(f"subtitle validation failed: {exc}")
-    print(
-        f"subtitle validation passed: {cue_count} cues, one line each, "
-        f"every break on a clause boundary, text matches the final TTS script"
-    )
+    if args.semantic_lines:
+        print(
+            f"subtitle validation passed: {cue_count} cues, one line each, "
+            f"semantic line mode, text matches the final TTS script"
+        )
+    else:
+        print(
+            f"subtitle validation passed: {cue_count} cues, one line each, "
+            f"every break on a clause boundary, text matches the final TTS script"
+        )
     print(f"  pacing: {caption_summary(srt_text)}")
+    for warning in short_cue_warnings(srt_text):
+        print(f"  warning: {warning}")
 
 
 if __name__ == "__main__":
