@@ -589,6 +589,119 @@ def render_pan_right(
     return plan
 
 
+def parse_focus(text: str | None) -> tuple[float, float, float]:
+    """Parse normalized focus spec `X,Y,ZOOM` (X,Y in 0-1, ZOOM >= 1.0)."""
+    if not text:
+        return (0.5, 0.5, 1.4)
+    parts = [part.strip() for part in text.split(",")]
+    if len(parts) != 3:
+        raise ValueError("focus must be X,Y,ZOOM (e.g. 0.5,0.3,1.6)")
+    cx, cy, zoom = float(parts[0]), float(parts[1]), float(parts[2])
+    if not (0.0 <= cx <= 1.0 and 0.0 <= cy <= 1.0):
+        raise ValueError("focus X,Y must be between 0 and 1")
+    if zoom < 1.0:
+        raise ValueError("focus ZOOM must be >= 1.0")
+    return cx, cy, zoom
+
+
+def compute_focus_crop(
+    source_w: int,
+    source_h: int,
+    output_w: int,
+    output_h: int,
+    cx: float,
+    cy: float,
+    zoom: float,
+) -> tuple[int, int, int, int]:
+    """Compute a clamped source crop box (x, y, w, h) centered near (cx, cy) at `zoom`."""
+    if min(source_w, source_h, output_w, output_h) <= 0:
+        raise ValueError("dimensions must be positive")
+    if zoom < 1.0:
+        raise ValueError("zoom must be >= 1.0")
+    target_aspect = output_w / output_h
+    source_aspect = source_w / source_h
+    if source_aspect >= target_aspect:
+        base_h = source_h
+        base_w = source_h * target_aspect
+    else:
+        base_w = source_w
+        base_h = source_w / target_aspect
+    crop_w = min(source_w, even(base_w / zoom))
+    crop_h = min(source_h, even(base_h / zoom))
+    x = even_coord(source_w * cx - crop_w / 2)
+    y = even_coord(source_h * cy - crop_h / 2)
+    x = max(0, min(x, source_w - crop_w))
+    y = max(0, min(y, source_h - crop_h))
+    return x, y, crop_w, crop_h
+
+
+def render_static(source: Path, output: Path, duration: float, fps: int, width: int, height: int, crf: int) -> None:
+    """Render a still image scaled cleanly to canvas height with no zoom or motion."""
+    profile = render_profile()
+    with tempfile.TemporaryDirectory(prefix="stable-motion-") as temp_dir:
+        base = Path(temp_dir) / "base.png"
+        base_filter = (
+            f"[0:v]split=2[bgsrc][fgsrc];"
+            f"[bgsrc]scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},boxblur=20:5,eq=brightness=-0.16:saturation=0.85[bg];"
+            f"[fgsrc]format=rgba,scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=rgb24"
+        )
+        run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(source), "-filter_complex", base_filter, "-frames:v", "1", str(base)])
+        vf = f"scale={width}:{height}:flags=lanczos:out_color_matrix=bt709,format=yuv420p"
+        run_atomic_encode([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-loop", "1", "-framerate", str(fps), "-i", str(base),
+            "-t", f"{duration:.6f}", "-vf", vf, "-r", str(fps), "-an",
+            *encoder_args(profile, crf), *BT709_COLOR_ARGS, "-movflags", "+faststart", str(output),
+        ], output)
+
+
+def render_focus(
+    source: Path,
+    output: Path,
+    duration: float,
+    fps: int,
+    width: int,
+    height: int,
+    crf: int,
+    *,
+    focus: tuple[float, float, float] = (0.5, 0.5, 1.4),
+) -> tuple[int, int, int, int]:
+    """Render a static close-up crop focused on normalized region (x, y, zoom).
+
+    Always fits the cropped foreground to touch at least one full axis of the
+    canvas (full height or full width) so there is never 4-sided blur padding.
+    """
+    source_w, source_h = image_dimensions(source)
+    crop_x, crop_y, crop_w, crop_h = compute_focus_crop(
+        source_w, source_h, width, height, focus[0], focus[1], focus[2]
+    )
+    profile = render_profile()
+    with tempfile.TemporaryDirectory(prefix="stable-motion-") as temp_dir:
+        cropped = Path(temp_dir) / "focus.png"
+        fg_filter = (
+            f"[0:v]split=2[bgsrc][fgsrc];"
+            f"[bgsrc]scale={width}:{height}:force_original_aspect_ratio=increase,"
+            f"crop={width}:{height},boxblur=20:5,eq=brightness=-0.16:saturation=0.85[bg];"
+            f"[fgsrc]crop={crop_w}:{crop_h}:{crop_x}:{crop_y},"
+            f"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=rgb24"
+        )
+        run([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(source),
+            "-filter_complex", fg_filter, "-frames:v", "1", str(cropped),
+        ])
+        vf = f"scale={width}:{height}:flags=lanczos:out_color_matrix=bt709,format=yuv420p"
+        run_atomic_encode([
+            "ffmpeg", "-y", "-hide_banner", "-loglevel", "error",
+            "-loop", "1", "-framerate", str(fps), "-i", str(cropped),
+            "-t", f"{duration:.6f}", "-vf", vf, "-r", str(fps), "-an",
+            *encoder_args(profile, crf), *BT709_COLOR_ARGS, "-movflags", "+faststart", str(output),
+        ], output)
+    return crop_x, crop_y, crop_w, crop_h
+
+
 def main() -> None:
     """Parse CLI options and render one motion-stable product still clip.
 
@@ -598,14 +711,19 @@ def main() -> None:
     parser.add_argument("source", type=Path, help="Input product/detail image")
     parser.add_argument("-o", "--output", type=Path, help="Output MP4 (omit with --probe)")
     parser.add_argument(
-        "--mode", choices=("push", "scroll", "pan-right"), default="push",
-        help="Centre push-in, vertical detail scroll, or left-to-right pan (needs 15%% horizontal overscan)",
+        "--mode", choices=("static", "focus", "push", "scroll", "pan-right"), default="push",
+        help="Static height-fit, static close-up focus, centre push-in, vertical scroll, or left-to-right pan",
     )
     parser.add_argument("--duration", type=float, required=True, help="Clip duration in seconds")
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
     parser.add_argument("--crf", type=int, default=17)
+    parser.add_argument(
+        "--focus",
+        default=None,
+        help="For --mode focus: normalized center and zoom X,Y,ZOOM (e.g. 0.5,0.28,1.6; default 0.5,0.5,1.4)",
+    )
     parser.add_argument(
         "--max-viewports-per-sec",
         type=float,
@@ -623,6 +741,22 @@ def main() -> None:
     if args.duration <= 0 or args.fps <= 0 or args.width <= 0 or args.height <= 0:
         parser.error("duration, fps, width and height must be positive")
     region = parse_region(args.region) if args.region else None
+    focus = parse_focus(args.focus) if args.mode == "focus" else (0.5, 0.5, 1.4)
+    if args.probe and args.mode == "focus":
+        src_w, src_h = image_dimensions(args.source)
+        cx, cy, cw, ch = compute_focus_crop(src_w, src_h, args.width, args.height, *focus)
+        print(json.dumps({
+            "mode": "focus",
+            "source_w": src_w,
+            "source_h": src_h,
+            "crop": [cx, cy, cw, ch],
+            "focus": list(focus),
+        }, ensure_ascii=False))
+        return
+    if args.probe and args.mode == "static":
+        src_w, src_h = image_dimensions(args.source)
+        print(json.dumps({"mode": "static", "source_w": src_w, "source_h": src_h}, ensure_ascii=False))
+        return
     if args.probe and args.mode == "pan-right":
         src_w, src_h = image_dimensions(args.source)
         profile = render_profile()
@@ -650,6 +784,19 @@ def main() -> None:
     if args.output is None:
         parser.error("--output is required unless --probe")
     args.output.parent.mkdir(parents=True, exist_ok=True)
+    if args.mode == "static":
+        render_static(args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf)
+        print(f"stable motion → {args.output} (static, {args.duration:.2f}s)")
+        return
+    if args.mode == "focus":
+        cx, cy, cw, ch = render_focus(
+            args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf, focus=focus,
+        )
+        print(
+            f"stable motion → {args.output} (focus, {args.duration:.2f}s, "
+            f"crop={cw}x{ch}+{cx}+{cy}, zoom={focus[2]:.2f}x)"
+        )
+        return
     if args.mode == "push":
         render_push(args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf)
         print(f"stable motion → {args.output} (push, {args.duration:.2f}s)")
