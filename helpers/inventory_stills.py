@@ -33,8 +33,8 @@ OVERVIEW_WIDTH = 360
 OVERVIEW_TICK = 200
 OVERVIEW_JPEG_QUALITY = 85
 CROP_JPEG_QUALITY = 90
-# Prefer extra adjacent pixels over clipping the target module.
-CROP_PAD_PX = 80
+# Tight default margin for accurate visual y-picking; pass --pad 0 for exact cuts or larger when unsure.
+CROP_PAD_PX = 16
 
 ROLE_ADMIN_DROP = "admin_drop"
 ROLE_CAST_OR_SCHEDULE = "cast_or_schedule"
@@ -242,7 +242,12 @@ def _resolve_source(folder: Path | None, source: str | Path) -> Path:
     raise FileNotFoundError(f"source image not found: {source}")
 
 
-def inventory_folder(folder: Path, overview_dir: Path | None = None) -> dict:
+def inventory_folder(
+    folder: Path,
+    overview_dir: Path | None = None,
+    *,
+    tick: int = OVERVIEW_TICK,
+) -> dict:
     """Measure every still (honoring EXIF orientation) and optionally export y-tick overviews."""
     stills_payload = []
     for source in iter_stills(folder):
@@ -253,7 +258,7 @@ def inventory_folder(folder: Path, overview_dir: Path | None = None) -> dict:
         overview = None
         if tall and overview_dir is not None:
             dest = overview_dir / f"{source.stem}_overview.jpg"
-            overview = export_overview(source, dest)
+            overview = export_overview(source, dest, tick=tick)
         stills_payload.append({
             "path": str(source),
             "name": source.name,
@@ -329,6 +334,12 @@ def main() -> None:
         help="Write y-tick overview JPEGs for tall stills (e.g. <videos_dir>/edit/verify/overview)",
     )
     parser.add_argument(
+        "--y-tick",
+        type=int,
+        default=OVERVIEW_TICK,
+        help=f"Pixel interval between y-axis ticks on overview images (default {OVERVIEW_TICK}; use 100 for finer picks)",
+    )
+    parser.add_argument(
         "--suggest-role",
         metavar="TEXT",
         help="Classify already-read headings; prints a role and exits",
@@ -387,7 +398,7 @@ def main() -> None:
         return
     if args.folder is None:
         parser.error("folder is required unless --suggest-role or --crop")
-    payload = inventory_folder(args.folder, args.overview_dir)
+    payload = inventory_folder(args.folder, args.overview_dir, tick=args.y_tick)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 

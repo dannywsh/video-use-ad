@@ -121,9 +121,34 @@ class PanPlanTests(unittest.TestCase):
 
         self.assertTrue(plan.can_pan)
         self.assertTrue(plan.detail_zoom)
-        self.assertAlmostEqual(plan.zoom_factor, 1.18, places=2)
+        self.assertAlmostEqual(plan.zoom_factor, 1.12, places=2)
         self.assertEqual(plan.viewports_per_sec, S.DEFAULT_DETAIL_PAN_VIEWPORTS_PER_SEC)
         self.assertAlmostEqual(plan.pan_s, plan.travel / (1920 * 0.04))
+
+    def test_pan_left_and_vertical_anchor(self):
+        plan_top = S.compute_pan_plan(1920, 1080, 1920, 1080, 6.0, direction="left", anchor="top")
+        plan_bot = S.compute_pan_plan(1920, 1080, 1920, 1080, 6.0, direction="left", anchor="bottom")
+        self.assertTrue(plan_top.can_pan)
+        self.assertEqual(plan_top.direction, "left")
+        self.assertEqual(plan_top.y_offset, 0)
+        self.assertGreater(plan_bot.y_offset, 0)
+        expr = S.pan_crop_x(plan_top.travel, 1920 * 0.04, direction="left")
+        self.assertTrue(expr.startswith("max(0\\,"))
+
+    def test_pull_zoompan_expr_uses_easing_and_stops_at_one(self):
+        z_expr, x_expr, y_expr = S.build_zoompan_expr(90, 1.35, 1.0, cx=0.5, cy=0.3, easing="ease")
+        self.assertIn("1.350000+(-0.350000)", z_expr)
+        self.assertIn("cos(PI*", z_expr)
+        self.assertIn("clip(iw*0.500000", x_expr)
+        self.assertIn("clip(ih*0.300000", y_expr)
+
+    def test_focus_crop_preserve_source_aspect_avoids_vertical_trim(self):
+        _, _, w_forced, h_forced = S.compute_focus_crop(900, 1600, 1920, 1080, 0.5, 0.5, 1.0)
+        _, _, w_keep, h_keep = S.compute_focus_crop(
+            900, 1600, 1920, 1080, 0.5, 0.5, 1.0, preserve_source_aspect=True,
+        )
+        self.assertLess(h_forced, 1600)
+        self.assertEqual((w_keep, h_keep), (900, 1600))
 
     def test_narrow_image_still_falls_back_to_push(self):
         plan = S.compute_pan_plan(1600, 1080, 1920, 1080, 6.0)
@@ -137,8 +162,8 @@ class PanPlanTests(unittest.TestCase):
         at_threshold = S.compute_pan_plan(2208, 1080, 1920, 1080, 6.0)
 
         self.assertTrue(below.can_pan)
-        self.assertTrue(below.detail_zoom)
-        self.assertGreater(below.zoom_factor, 1.0)
+        self.assertFalse(below.detail_zoom)
+        self.assertEqual(below.zoom_factor, 1.0)
         self.assertTrue(at_threshold.can_pan)
         self.assertFalse(at_threshold.detail_zoom)
         self.assertEqual(at_threshold.travel, 288)

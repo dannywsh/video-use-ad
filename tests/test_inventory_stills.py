@@ -200,8 +200,8 @@ class InventoryCliTests(unittest.TestCase):
             crop = payload["crops"][0]
             self.assertEqual(crop["requested_y0"], 100)
             self.assertEqual(crop["requested_y1"], 400)
-            self.assertEqual(crop["y0"], 20)
-            self.assertEqual(crop["y1"], 480)
+            self.assertEqual(crop["y0"], 100 - I.CROP_PAD_PX)
+            self.assertEqual(crop["y1"], 400 + I.CROP_PAD_PX)
             self.assertEqual(crop["pad"], I.CROP_PAD_PX)
             self.assertTrue((out_dir / "01_block.jpg").is_file())
 

@@ -25,9 +25,11 @@ MACOS_VIDEO_BITRATE = "16M"
 BT709_COLOR_ARGS = ("-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
 # 只在内容明显超出一屏时才滚动；较短长图改为整图缓慢推近展示。
 MIN_SCROLL_TRAVEL_VIEWPORTS = 0.15
-# 推镜结束时前景约占满一屏高度：前景初始尺寸乘最大缩放率恰好为 1。
+# 推镜默认最大缩放率（兼容原有不变量）。
 PUSH_MAX_ZOOM = 1.045
 PUSH_FOREGROUND_SCALE = 1 / PUSH_MAX_ZOOM
+# 拉镜默认起始缩放率：从微放大平滑退回 1.0（终点恰好贴满至少一条完整轴，不产生四周留白小图）。
+PULL_MAX_ZOOM = 1.08
 # 长图滚动时保留少量左右空间，避免信息图贴边。
 SCROLL_FOREGROUND_WIDTH_SCALE = 0.92
 # 可读匀速：约 5.5 秒滚过一屏。只按这个速度走；镜头更长就停在末帧，更短就裁窗。
@@ -37,10 +39,11 @@ DEFAULT_MAX_VIEWPORTS_PER_SEC = DEFAULT_SCROLL_VIEWPORTS_PER_SEC
 DEFAULT_PAN_VIEWPORTS_PER_SEC = 0.12
 # 16:9 细节图轻放大后慢扫，尽量让 6 秒镜头覆盖大部分行程。
 DEFAULT_DETAIL_PAN_VIEWPORTS_PER_SEC = 0.04
-# 细节扫镜保留 18% 横向余量；16:9 图像对应约 1.18× 放大。
-DETAIL_PAN_TARGET_VIEWPORTS = 0.18
+# 细节扫镜保留 12% 横向余量（16:9 约 1.12×，上下各约裁 5.4%，比原 1.18×/7.6% 更保全主体）。
+DETAIL_PAN_TARGET_VIEWPORTS = 0.12
+MIN_DETAIL_PAN_TRAVEL_VIEWPORTS = 0.10
 MIN_DETAIL_PAN_ASPECT_RATIO = 0.98
-# 只有横向余量达到成片画面宽度的 15% 才值得扫镜。
+# 只有横向余量达到成片画面宽度的 15% 才值得自然宽图扫镜。
 MIN_PAN_TRAVEL_VIEWPORTS = 0.15
 
 
@@ -191,7 +194,7 @@ class ScrollWindow:
 
 @dataclass(frozen=True)
 class PanPlan:
-    """Describe the horizontal foreground size and bounded rightward camera move."""
+    """Describe the horizontal foreground size and bounded horizontal camera move."""
 
     foreground_w: int
     foreground_h: int
@@ -203,6 +206,8 @@ class PanPlan:
     pan_s: float
     hold_s: float
     can_pan: bool
+    direction: str = "right"
+    y_offset: int = 0
 
 
 def locked_scroll_pixels_per_sec(
@@ -226,25 +231,35 @@ def locked_pan_pixels_per_sec(
     render_w: int,
     speed: float = DEFAULT_PAN_VIEWPORTS_PER_SEC,
 ) -> float:
-    """Return the fixed horizontal crawl rate in canvas pixels per second.
-
-    Input: render canvas width and a viewport-widths-per-second rate. Returns: constant speed,
-    independent of the source image width and shot duration.
-    """
+    """Return the fixed horizontal crawl rate in canvas pixels per second."""
     if render_w <= 0 or speed <= 0:
         return 0.0
     return speed * render_w
 
 
-def pan_crop_x(travel: int, pixels_per_sec: float) -> str:
-    """Return a crop x expression that scans from the image's left edge to its right edge.
-
-    Input: available horizontal travel and fixed speed. Returns: a positive, time-based x
-    expression that stops at the final image edge.
-    """
+def pan_crop_x(travel: int, pixels_per_sec: float, *, direction: str = "right") -> str:
+    """Return a continuous crop x expression that scans left-to-right or right-to-left."""
     if travel < 1 or pixels_per_sec <= 0:
         return "0"
+    if direction == "left":
+        return f"max(0\\, {travel}-{pixels_per_sec:.6f}*t)"
     return f"min({travel}\\, {pixels_per_sec:.6f}*t)"
+
+
+def pan_y_offset(foreground_h: int, render_h: int, *, anchor: str = "center", cy: float | None = None) -> int:
+    """Compute the clamped vertical crop offset for horizontal pan shots."""
+    max_y = max(0, foreground_h - render_h)
+    if max_y == 0:
+        return 0
+    if cy is not None:
+        if not 0.0 <= cy <= 1.0:
+            raise ValueError("pan vertical center cy must be between 0 and 1")
+        return max(0, min(even_coord(foreground_h * cy - render_h / 2), max_y))
+    if anchor == "top":
+        return 0
+    if anchor == "bottom":
+        return max_y
+    return max_y // 2
 
 
 def compute_pan_plan(
@@ -253,38 +268,51 @@ def compute_pan_plan(
     render_w: int,
     render_h: int,
     duration: float,
+    *,
+    direction: str = "right",
+    anchor: str = "center",
+    cy: float | None = None,
+    detail_target_viewports: float = DETAIL_PAN_TARGET_VIEWPORTS,
 ) -> PanPlan:
-    """Plan a horizontal scan, using a restrained center zoom for detail images.
+    """Plan a horizontal scan, using a restrained center/anchored zoom for detail images.
 
-    Input: source dimensions, render canvas and shot duration. Returns: scaled crop dimensions,
-    available travel, selected fixed speed, motion and hold times, and suitability.
+    Input: source dimensions, render canvas, shot duration, direction, and vertical anchor.
+    Returns: scaled crop dimensions, available travel, selected fixed speed, motion/hold times,
+    and suitability.
     """
     if min(source_w, source_h, render_w, render_h) <= 0 or duration <= 0:
         raise ValueError("sizes and duration must be positive")
+    if direction not in {"right", "left"}:
+        raise ValueError("direction must be right or left")
+    if anchor not in {"top", "center", "bottom"}:
+        raise ValueError("anchor must be top, center, or bottom")
     foreground_h = render_h
     foreground_w = even(source_w * foreground_h / source_h)
     travel = max(0, foreground_w - render_w)
     zoom_factor = 1.0
     detail_zoom = False
     speed_for_plan = DEFAULT_PAN_VIEWPORTS_PER_SEC
+    min_travel_ratio = MIN_PAN_TRAVEL_VIEWPORTS
 
     # A near-output-aspect detail still has useful horizontal detail to reveal after a
-    # restrained center crop. Narrow/portrait compositions keep the safe push fallback.
+    # restrained crop. Narrow/portrait compositions keep the safe push fallback.
     output_aspect = render_w / render_h
     source_aspect = source_w / source_h
     if (
         travel < render_w * MIN_PAN_TRAVEL_VIEWPORTS
         and source_aspect >= output_aspect * MIN_DETAIL_PAN_ASPECT_RATIO
     ):
-        target_w = render_w * (1.0 + DETAIL_PAN_TARGET_VIEWPORTS)
-        zoom_factor = target_w / foreground_w
-        foreground_w = even(foreground_w * zoom_factor)
-        foreground_h = even(foreground_h * zoom_factor)
-        travel = max(0, foreground_w - render_w)
-        detail_zoom = True
+        target_w = render_w * (1.0 + detail_target_viewports)
+        if foreground_w < target_w:
+            zoom_factor = target_w / foreground_w
+            foreground_w = even(foreground_w * zoom_factor)
+            foreground_h = even(foreground_h * zoom_factor)
+            travel = max(0, foreground_w - render_w)
+            detail_zoom = True
         speed_for_plan = DEFAULT_DETAIL_PAN_VIEWPORTS_PER_SEC
+        min_travel_ratio = MIN_DETAIL_PAN_TRAVEL_VIEWPORTS
 
-    can_pan = travel >= render_w * MIN_PAN_TRAVEL_VIEWPORTS
+    can_pan = travel >= render_w * min_travel_ratio
     if not can_pan:
         return PanPlan(
             foreground_w=foreground_w,
@@ -297,10 +325,13 @@ def compute_pan_plan(
             pan_s=0.0,
             hold_s=duration,
             can_pan=False,
+            direction=direction,
+            y_offset=0,
         )
 
     pixels_per_sec = locked_pan_pixels_per_sec(render_w, speed_for_plan)
     pan_s = min(duration, travel / pixels_per_sec)
+    y_off = pan_y_offset(foreground_h, render_h, anchor=anchor, cy=cy)
     return PanPlan(
         foreground_w=foreground_w,
         foreground_h=foreground_h,
@@ -312,15 +343,13 @@ def compute_pan_plan(
         pan_s=pan_s,
         hold_s=max(0.0, duration - pan_s),
         can_pan=True,
+        direction=direction,
+        y_offset=y_off,
     )
 
 
 def has_meaningful_scroll(travel: float, render_h: int) -> bool:
-    """Decide whether vertical overflow merits visible scrolling.
-
-    Input: scaled foreground overflow and render height in pixels. Returns: True only when the
-    travel covers at least the configured fraction of one viewport; short images stay full-height.
-    """
+    """Decide whether vertical overflow merits visible scrolling."""
     return travel >= render_h * MIN_SCROLL_TRAVEL_VIEWPORTS
 
 
@@ -345,12 +374,7 @@ def compute_scroll_window(
     anchor: str = "top",
     region: tuple[float, float] | None = None,
 ) -> ScrollWindow:
-    """Choose a vertical crop that can crawl at a fixed readable speed in `duration`.
-
-    Input: source size, platform-selected render canvas, shot length, optional 0–1 band and anchor.
-    Returns: crop box in source pixels. Too-short bands set can_scroll False (use push).
-    Speed is locked: image height and shot duration never change `max_vps`.
-    """
+    """Choose a vertical crop that can crawl at a fixed readable speed in `duration`."""
     if source_w <= 0 or source_h <= 0 or render_w <= 0 or render_h <= 0 or duration <= 0:
         raise ValueError("sizes and duration must be positive")
     if max_vps <= 0:
@@ -437,10 +461,7 @@ def compute_scroll_window(
 
 
 def make_blurred_background(source: Path, output: Path, width: int, height: int) -> None:
-    """Create one static blurred background image.
-
-    Input: source image, destination PNG and target canvas size. Returns: None after writing PNG.
-    """
+    """Create one static blurred background image."""
     filters = (
         f"scale={width}:{height}:force_original_aspect_ratio=increase,"
         f"crop={width}:{height},boxblur=20:5,eq=brightness=-0.16:saturation=0.85"
@@ -456,16 +477,70 @@ def crop_source(source: Path, output: Path, crop_y: int, crop_h: int, source_w: 
     ])
 
 
-def render_push(source: Path, output: Path, duration: float, fps: int, width: int, height: int, crf: int) -> None:
-    """Render a centre push-in without per-frame foreground scaling or positioning.
+def build_zoompan_expr(
+    frames: int,
+    start_zoom: float,
+    end_zoom: float,
+    *,
+    cx: float = 0.5,
+    cy: float = 0.5,
+    easing: str = "ease",
+) -> tuple[str, str, str]:
+    """Build continuous float zoompan expressions (z, x, y) for smooth anti-jitter zoom motion.
 
-    Input: source image and output video parameters. Returns: None after writing an H.264 MP4
-    using the selected platform render profile.
+    At zoom == 1.0 the viewport matches the full base canvas so there is never 4-sided shrinkage.
+    When zoom > 1.0 the viewport centers near (cx, cy) and clamps smoothly inside [0, iw - iw/zoom].
+    """
+    if start_zoom < 1.0 or end_zoom < 1.0:
+        raise ValueError("zoom factors must be >= 1.0")
+    if not (0.0 <= cx <= 1.0 and 0.0 <= cy <= 1.0):
+        raise ValueError("focus center cx, cy must be between 0 and 1")
+    if easing not in {"ease", "linear"}:
+        raise ValueError("easing must be ease or linear")
+    denom = max(1, frames - 1)
+    progress = f"min(1\\,on/{denom})"
+    if easing == "ease":
+        # Cosine ease-in-out is smooth at both start and landing, fully continuous in float.
+        factor = f"(0.5-0.5*cos(PI*{progress}))"
+    else:
+        factor = progress
+    delta = end_zoom - start_zoom
+    z_expr = f"{start_zoom:.6f}+({delta:.6f})*{factor}"
+    x_expr = f"clip(iw*{cx:.6f}-iw/zoom/2\\,0\\,iw-iw/zoom)"
+    y_expr = f"clip(ih*{cy:.6f}-ih/zoom/2\\,0\\,ih-ih/zoom)"
+    return z_expr, x_expr, y_expr
+
+
+def _render_zoom_motion(
+    source: Path,
+    output: Path,
+    duration: float,
+    fps: int,
+    width: int,
+    height: int,
+    crf: int,
+    *,
+    start_zoom: float,
+    end_zoom: float,
+    cx: float = 0.5,
+    cy: float = 0.5,
+    easing: str = "ease",
+) -> None:
+    """Render an anti-jitter zoom-in or zoom-out clip from a single supersampled static base.
+
+    The foreground is fit to touch at least one full axis of the base canvas at zoom=1.0,
+    so zooming out stops cleanly at full-axis fit and never leaves 4-sided blur borders.
     """
     profile = render_profile()
     render_width, render_height = even(width * profile.supersample), even(height * profile.supersample)
-    canvas_width, canvas_height = even(render_width * 1.2), even(render_height * 1.2)
+    peak_zoom = max(start_zoom, end_zoom)
+    # Keep a modest overscan buffer for gentle moves; expand cleanly for larger close-up pulls.
+    base_scale = max(1.08, min(1.8, peak_zoom * 0.95))
+    canvas_width, canvas_height = even(render_width * base_scale), even(render_height * base_scale)
     frames = max(2, round(duration * fps))
+    z_expr, x_expr, y_expr = build_zoompan_expr(
+        frames, start_zoom, end_zoom, cx=cx, cy=cy, easing=easing,
+    )
     with tempfile.TemporaryDirectory(prefix="stable-motion-") as temp_dir:
         temp = Path(temp_dir)
         base = temp / "base.png"
@@ -473,15 +548,13 @@ def render_push(source: Path, output: Path, duration: float, fps: int, width: in
             f"[0:v]split=2[bgsrc][fgsrc];"
             f"[bgsrc]scale={canvas_width}:{canvas_height}:force_original_aspect_ratio=increase,"
             f"crop={canvas_width}:{canvas_height},boxblur=20:5,eq=brightness=-0.16:saturation=0.85[bg];"
-            f"[fgsrc]format=rgba,scale={even(canvas_width * PUSH_FOREGROUND_SCALE)}:{even(canvas_height * PUSH_FOREGROUND_SCALE)}:"
-            f"force_original_aspect_ratio=decrease,pad={canvas_width}:{canvas_height}:(ow-iw)/2:(oh-ih)/2:color=black@0[fg];"
-            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=rgba"
+            f"[fgsrc]format=rgba,scale={canvas_width}:{canvas_height}:"
+            f"force_original_aspect_ratio=decrease:flags=lanczos[fg];"
+            f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=rgb24"
         )
         run(["ffmpeg", "-y", "-hide_banner", "-loglevel", "error", "-i", str(source), "-filter_complex", base_filter, "-frames:v", "1", str(base)])
-        zoom_step = 0.045 / max(1, frames - 1)
         zoom_filter = (
-            f"zoompan=z='min(1+{zoom_step:.10f}*on,{PUSH_MAX_ZOOM})':"
-            "x='iw/2-iw/zoom/2':y='ih/2-ih/zoom/2':d=1:"
+            f"zoompan=z='{z_expr}':x='{x_expr}':y='{y_expr}':d=1:"
             f"s={render_width}x{render_height}:fps={fps},"
             f"scale={width}:{height}:flags=lanczos:out_color_matrix=bt709,format=yuv420p"
         )
@@ -490,6 +563,50 @@ def render_push(source: Path, output: Path, duration: float, fps: int, width: in
             "-t", f"{duration:.6f}", "-vf", zoom_filter, "-an", *encoder_args(profile, crf),
             *BT709_COLOR_ARGS, "-movflags", "+faststart", str(output),
         ], output)
+
+
+def render_push(
+    source: Path,
+    output: Path,
+    duration: float,
+    fps: int,
+    width: int,
+    height: int,
+    crf: int,
+    *,
+    focus: tuple[float, float, float] | None = None,
+    easing: str = "ease",
+) -> None:
+    """Render a smooth push-in (1.0 -> zoom) without 4-sided shrinkage or jitter."""
+    cx, cy, end_zoom = focus or (0.5, 0.5, PUSH_MAX_ZOOM)
+    _render_zoom_motion(
+        source, output, duration, fps, width, height, crf,
+        start_zoom=1.0, end_zoom=end_zoom, cx=cx, cy=cy, easing=easing,
+    )
+
+
+def render_pull(
+    source: Path,
+    output: Path,
+    duration: float,
+    fps: int,
+    width: int,
+    height: int,
+    crf: int,
+    *,
+    focus: tuple[float, float, float] | None = None,
+    easing: str = "ease",
+) -> None:
+    """Render a smooth close-up pull-out (zoom -> 1.0) that stops at full-axis fit.
+
+    Ideal for large detail shots: reveals from a local area out to the whole frame
+    without ever shrinking into a small centered box surrounded by 4-sided blur padding.
+    """
+    cx, cy, start_zoom = focus or (0.5, 0.5, PULL_MAX_ZOOM)
+    _render_zoom_motion(
+        source, output, duration, fps, width, height, crf,
+        start_zoom=start_zoom, end_zoom=1.0, cx=cx, cy=cy, easing=easing,
+    )
 
 
 def render_scroll(
@@ -505,11 +622,7 @@ def render_scroll(
     anchor: str = "top",
     region: tuple[float, float] | None = None,
 ) -> ScrollWindow:
-    """Render a top-to-bottom detail-image scroll at a fixed readable speed.
-
-    Input: source image, output video parameters, crawl speed, optional 0–1 band.
-    Returns: the crop window actually used. Falls back to push when the band is not tall.
-    """
+    """Render a top-to-bottom detail-image scroll at a fixed readable speed."""
     source_width, source_height = image_dimensions(source)
     profile = render_profile()
     render_width, render_height = even(width * profile.supersample), even(height * profile.supersample)
@@ -547,7 +660,7 @@ def render_scroll(
     return window
 
 
-def render_pan_right(
+def render_pan(
     source: Path,
     output: Path,
     duration: float,
@@ -555,28 +668,29 @@ def render_pan_right(
     width: int,
     height: int,
     crf: int,
+    *,
+    direction: str = "right",
+    anchor: str = "center",
+    cy: float | None = None,
 ) -> PanPlan:
-    """Render a left-to-right camera scan over a wide or detail still image.
-
-    Input: source still, output path, duration, frame rate, canvas size and quality. Returns: the
-    motion plan; wide images scan without zoom, near-16:9 detail images use a mild center zoom, and
-    narrower images use the existing centre push.
-    """
+    """Render a horizontal camera scan over a wide or near-16:9 detail still image."""
     source_width, source_height = image_dimensions(source)
     profile = render_profile()
     render_width = even(width * profile.supersample)
     render_height = even(height * profile.supersample)
-    plan = compute_pan_plan(source_width, source_height, render_width, render_height, duration)
+    plan = compute_pan_plan(
+        source_width, source_height, render_width, render_height, duration,
+        direction=direction, anchor=anchor, cy=cy,
+    )
     if not plan.can_pan:
         render_push(source, output, duration, fps, width, height, crf)
         return plan
 
     pixels_per_sec = locked_pan_pixels_per_sec(render_width, plan.viewports_per_sec)
-    x_expression = pan_crop_x(plan.travel, pixels_per_sec)
-    y_offset = (plan.foreground_h - render_height) // 2
+    x_expression = pan_crop_x(plan.travel, pixels_per_sec, direction=plan.direction)
     video_filter = (
         f"scale={plan.foreground_w}:{plan.foreground_h}:flags=lanczos,"
-        f"crop={render_width}:{render_height}:x='{x_expression}':y={y_offset},"
+        f"crop={render_width}:{render_height}:x='{x_expression}':y={plan.y_offset},"
         f"scale={width}:{height}:flags=lanczos:out_color_matrix=bt709,format=yuv420p"
     )
     run_atomic_encode([
@@ -589,10 +703,42 @@ def render_pan_right(
     return plan
 
 
-def parse_focus(text: str | None) -> tuple[float, float, float]:
+def render_pan_right(
+    source: Path,
+    output: Path,
+    duration: float,
+    fps: int,
+    width: int,
+    height: int,
+    crf: int,
+    *,
+    anchor: str = "center",
+    cy: float | None = None,
+) -> PanPlan:
+    """Render a left-to-right camera scan (backward-compatible wrapper)."""
+    return render_pan(source, output, duration, fps, width, height, crf, direction="right", anchor=anchor, cy=cy)
+
+
+def render_pan_left(
+    source: Path,
+    output: Path,
+    duration: float,
+    fps: int,
+    width: int,
+    height: int,
+    crf: int,
+    *,
+    anchor: str = "center",
+    cy: float | None = None,
+) -> PanPlan:
+    """Render a right-to-left camera scan."""
+    return render_pan(source, output, duration, fps, width, height, crf, direction="left", anchor=anchor, cy=cy)
+
+
+def parse_focus(text: str | None, *, default_zoom: float = 1.4) -> tuple[float, float, float]:
     """Parse normalized focus spec `X,Y,ZOOM` (X,Y in 0-1, ZOOM >= 1.0)."""
     if not text:
-        return (0.5, 0.5, 1.4)
+        return (0.5, 0.5, default_zoom)
     parts = [part.strip() for part in text.split(",")]
     if len(parts) != 3:
         raise ValueError("focus must be X,Y,ZOOM (e.g. 0.5,0.3,1.6)")
@@ -612,20 +758,31 @@ def compute_focus_crop(
     cx: float,
     cy: float,
     zoom: float,
+    *,
+    preserve_source_aspect: bool = False,
 ) -> tuple[int, int, int, int]:
-    """Compute a clamped source crop box (x, y, w, h) centered near (cx, cy) at `zoom`."""
+    """Compute a clamped source crop box (x, y, w, h) centered near (cx, cy) at `zoom`.
+
+    When `preserve_source_aspect=False` (default), the base box is inscribed to the output
+    aspect ratio before dividing by `zoom`. When `True`, it divides the full source size
+    directly so portrait/square images don't lose extra top/bottom height unnecessarily.
+    """
     if min(source_w, source_h, output_w, output_h) <= 0:
         raise ValueError("dimensions must be positive")
     if zoom < 1.0:
         raise ValueError("zoom must be >= 1.0")
-    target_aspect = output_w / output_h
-    source_aspect = source_w / source_h
-    if source_aspect >= target_aspect:
-        base_h = source_h
-        base_w = source_h * target_aspect
+    if preserve_source_aspect:
+        base_w = float(source_w)
+        base_h = float(source_h)
     else:
-        base_w = source_w
-        base_h = source_w / target_aspect
+        target_aspect = output_w / output_h
+        source_aspect = source_w / source_h
+        if source_aspect >= target_aspect:
+            base_h = source_h
+            base_w = source_h * target_aspect
+        else:
+            base_w = source_w
+            base_h = source_w / target_aspect
     crop_w = min(source_w, even(base_w / zoom))
     crop_h = min(source_h, even(base_h / zoom))
     x = even_coord(source_w * cx - crop_w / 2)
@@ -667,6 +824,7 @@ def render_focus(
     crf: int,
     *,
     focus: tuple[float, float, float] = (0.5, 0.5, 1.4),
+    preserve_source_aspect: bool = False,
 ) -> tuple[int, int, int, int]:
     """Render a static close-up crop focused on normalized region (x, y, zoom).
 
@@ -675,7 +833,8 @@ def render_focus(
     """
     source_w, source_h = image_dimensions(source)
     crop_x, crop_y, crop_w, crop_h = compute_focus_crop(
-        source_w, source_h, width, height, focus[0], focus[1], focus[2]
+        source_w, source_h, width, height, focus[0], focus[1], focus[2],
+        preserve_source_aspect=preserve_source_aspect,
     )
     profile = render_profile()
     with tempfile.TemporaryDirectory(prefix="stable-motion-") as temp_dir:
@@ -703,16 +862,18 @@ def render_focus(
 
 
 def main() -> None:
-    """Parse CLI options and render one motion-stable product still clip.
-
-    Input: command-line image/video settings. Returns: None after validating and rendering output.
-    """
+    """Parse CLI options and render one motion-stable product still clip."""
     parser = argparse.ArgumentParser(description="Render a motion-stable product still with FFmpeg.")
     parser.add_argument("source", type=Path, help="Input product/detail image")
     parser.add_argument("-o", "--output", type=Path, help="Output MP4 (omit with --probe)")
     parser.add_argument(
-        "--mode", choices=("static", "focus", "push", "scroll", "pan-right"), default="push",
-        help="Static height-fit, static close-up focus, centre push-in, vertical scroll, or left-to-right pan",
+        "--mode",
+        choices=("static", "focus", "push", "pull", "scroll", "pan-right", "pan-left"),
+        default="push",
+        help=(
+            "Static height-fit, static close-up focus, push-in, pull-out (zoom -> 1.0), "
+            "vertical scroll, left-to-right pan, or right-to-left pan"
+        ),
     )
     parser.add_argument("--duration", type=float, required=True, help="Clip duration in seconds")
     parser.add_argument("--fps", type=int, default=30)
@@ -722,17 +883,31 @@ def main() -> None:
     parser.add_argument(
         "--focus",
         default=None,
-        help="For --mode focus: normalized center and zoom X,Y,ZOOM (e.g. 0.5,0.28,1.6; default 0.5,0.5,1.4)",
+        help="For focus/push/pull: normalized center and zoom X,Y,ZOOM (e.g. 0.5,0.28,1.45)",
+    )
+    parser.add_argument(
+        "--easing",
+        choices=("ease", "linear"),
+        default="ease",
+        help="Zoom curve for push/pull (default: ease, cosine ease-in-out)",
+    )
+    parser.add_argument(
+        "--preserve-aspect",
+        action="store_true",
+        help="For --mode focus: crop directly from source aspect instead of forcing 16:9 first",
     )
     parser.add_argument(
         "--max-viewports-per-sec",
         type=float,
         default=DEFAULT_SCROLL_VIEWPORTS_PER_SEC,
-        help="Locked vertical-scroll speed (default 0.18 screens/s); pan-right uses 0.12 wide or 0.04 detail. "
-             "Do not raise this for taller images; duration only changes how long we crawl "
-             "or how much we crop. Leftover shot time holds the last frame.",
+        help="Locked vertical-scroll speed (default 0.18 screens/s); pan uses 0.12 wide or 0.04 detail.",
     )
-    parser.add_argument("--anchor", choices=("top", "center", "bottom"), default="top")
+    parser.add_argument(
+        "--anchor",
+        choices=("top", "center", "bottom"),
+        default=None,
+        help="Vertical anchor for scroll (default: top) or pan (default: center)",
+    )
     parser.add_argument("--region", default=None, help="Vertical band START,END as 0–1 fractions of the source (e.g. 0.12,0.45)")
     parser.add_argument("--probe", action="store_true", help="Print the selected motion plan as JSON and exit")
     args = parser.parse_args()
@@ -741,28 +916,53 @@ def main() -> None:
     if args.duration <= 0 or args.fps <= 0 or args.width <= 0 or args.height <= 0:
         parser.error("duration, fps, width and height must be positive")
     region = parse_region(args.region) if args.region else None
-    focus = parse_focus(args.focus) if args.mode == "focus" else (0.5, 0.5, 1.4)
+    default_zoom = PUSH_MAX_ZOOM if args.mode == "push" else (PULL_MAX_ZOOM if args.mode == "pull" else 1.4)
+    focus = parse_focus(args.focus, default_zoom=default_zoom) if args.mode in {"focus", "push", "pull"} else (0.5, 0.5, 1.4)
+    scroll_anchor = args.anchor or "top"
+    pan_anchor = args.anchor or "center"
+
     if args.probe and args.mode == "focus":
         src_w, src_h = image_dimensions(args.source)
-        cx, cy, cw, ch = compute_focus_crop(src_w, src_h, args.width, args.height, *focus)
+        cx, cy, cw, ch = compute_focus_crop(
+            src_w, src_h, args.width, args.height, *focus,
+            preserve_source_aspect=args.preserve_aspect,
+        )
         print(json.dumps({
             "mode": "focus",
             "source_w": src_w,
             "source_h": src_h,
             "crop": [cx, cy, cw, ch],
             "focus": list(focus),
+            "preserve_aspect": args.preserve_aspect,
+        }, ensure_ascii=False))
+        return
+    if args.probe and args.mode in {"push", "pull"}:
+        src_w, src_h = image_dimensions(args.source)
+        start_z, end_z = (1.0, focus[2]) if args.mode == "push" else (focus[2], 1.0)
+        print(json.dumps({
+            "mode": args.mode,
+            "source_w": src_w,
+            "source_h": src_h,
+            "start_zoom": start_z,
+            "end_zoom": end_z,
+            "focus_center": [focus[0], focus[1]],
+            "easing": args.easing,
         }, ensure_ascii=False))
         return
     if args.probe and args.mode == "static":
         src_w, src_h = image_dimensions(args.source)
         print(json.dumps({"mode": "static", "source_w": src_w, "source_h": src_h}, ensure_ascii=False))
         return
-    if args.probe and args.mode == "pan-right":
+    if args.probe and args.mode in {"pan-right", "pan-left"}:
         src_w, src_h = image_dimensions(args.source)
         profile = render_profile()
         render_w = even(args.width * profile.supersample)
         render_h = even(args.height * profile.supersample)
-        plan = compute_pan_plan(src_w, src_h, render_w, render_h, args.duration)
+        direction = "left" if args.mode == "pan-left" else "right"
+        plan = compute_pan_plan(
+            src_w, src_h, render_w, render_h, args.duration,
+            direction=direction, anchor=pan_anchor,
+        )
         payload = asdict(plan)
         payload["locked_vps"] = plan.viewports_per_sec
         print(json.dumps(payload, ensure_ascii=False))
@@ -773,7 +973,7 @@ def main() -> None:
         render_w, render_h = even(args.width * profile.supersample), even(args.height * profile.supersample)
         window = compute_scroll_window(
             src_w, src_h, render_w, render_h, args.duration,
-            max_vps=args.max_viewports_per_sec, anchor=args.anchor, region=region,
+            max_vps=args.max_viewports_per_sec, anchor=scroll_anchor, region=region,
         )
         if args.probe:
             payload = asdict(window)
@@ -790,7 +990,8 @@ def main() -> None:
         return
     if args.mode == "focus":
         cx, cy, cw, ch = render_focus(
-            args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf, focus=focus,
+            args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
+            focus=focus, preserve_source_aspect=args.preserve_aspect,
         )
         print(
             f"stable motion → {args.output} (focus, {args.duration:.2f}s, "
@@ -798,25 +999,37 @@ def main() -> None:
         )
         return
     if args.mode == "push":
-        render_push(args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf)
-        print(f"stable motion → {args.output} (push, {args.duration:.2f}s)")
-        return
-    if args.mode == "pan-right":
-        plan = render_pan_right(
+        render_push(
             args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
+            focus=focus, easing=args.easing,
+        )
+        print(f"stable motion → {args.output} (push, {args.duration:.2f}s, 1.00x→{focus[2]:.3f}x, {args.easing})")
+        return
+    if args.mode == "pull":
+        render_pull(
+            args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
+            focus=focus, easing=args.easing,
+        )
+        print(f"stable motion → {args.output} (pull, {args.duration:.2f}s, {focus[2]:.3f}x→1.00x, {args.easing})")
+        return
+    if args.mode in {"pan-right", "pan-left"}:
+        direction = "left" if args.mode == "pan-left" else "right"
+        plan = render_pan(
+            args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
+            direction=direction, anchor=pan_anchor,
         )
         motion_kind = (
-            "detail pan" if plan.detail_zoom else "pan-right"
+            f"detail pan-{direction}" if plan.detail_zoom else f"pan-{direction}"
         ) if plan.can_pan else "full-height push (not enough horizontal travel)"
         print(
             f"stable motion → {args.output} ({motion_kind}, {args.duration:.2f}s, "
-            f"travel={plan.travel}px, zoom={plan.zoom_factor:.2f}x, "
+            f"travel={plan.travel}px, zoom={plan.zoom_factor:.2f}x, y={plan.y_offset}, "
             f"{plan.viewports_per_sec:.2f} vp/s, hold {plan.hold_s:.2f}s)"
         )
         return
     window = render_scroll(
         args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
-        max_vps=args.max_viewports_per_sec, anchor=args.anchor, region=region,
+        max_vps=args.max_viewports_per_sec, anchor=scroll_anchor, region=region,
     )
     motion_kind = "scroll" if window.can_scroll else "full-height push"
     print(

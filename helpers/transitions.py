@@ -21,6 +21,7 @@ from pathlib import Path
 
 
 DEFAULT_DURATION = 0.4
+BT709_COLOR_ARGS = ("-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
 
 # ffmpeg xfade names we document for agents. Unknown names are rejected so a
 # typo cannot fail at the end of a long extract.
@@ -217,6 +218,7 @@ def extend_clip_tail(source: Path, extra: float, dest: Path) -> None:
             f"[0:a]apad=pad_dur={extra_text}[a]",
             "-map", "[v]", "-map", "[a]",
             "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+            *BT709_COLOR_ARGS,
             "-c:a", "aac", "-b:a", "192k", "-ar", "48000",
             "-movflags", "+faststart", str(dest),
         ]
@@ -226,6 +228,7 @@ def extend_clip_tail(source: Path, extra: float, dest: Path) -> None:
             "-i", str(source),
             "-vf", f"tpad=stop_mode=clone:stop_duration={extra_text}",
             "-an", "-c:v", "libx264", "-preset", "fast", "-crf", "18", "-pix_fmt", "yuv420p",
+            *BT709_COLOR_ARGS,
             "-movflags", "+faststart", str(dest),
         ]
     subprocess.run(command, check=True)
@@ -404,7 +407,7 @@ def concat_with_transitions(
         cmd += ["-an"]
     cmd += [
         "-c:v", "libx264", "-preset", preset, "-crf", crf,
-        "-pix_fmt", "yuv420p",
+        "-pix_fmt", "yuv420p", *BT709_COLOR_ARGS,
     ]
     if a_label is not None:
         cmd += ["-c:a", "aac", "-b:a", "192k", "-ar", "48000"]

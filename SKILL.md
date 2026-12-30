@@ -139,6 +139,7 @@ First-time install lives in [install.md](install.md) (clone, deps, ffmpeg, skill
 - `FISH_API_KEY` resolves using the same lookup — required for the default Fish Audio TTS / voice cloning. Ask the user only after the discovery check fails.
 - `MIMO_API_KEY` resolves using the same lookup — required only when the user explicitly asks for MiMo TTS. If MiMo is not used, leave it unset.
 - `ffmpeg` + `ffprobe` on PATH.
+- `biliup` on PATH for Bilibili promo/upload tasks
 - Python deps installed in the selected interpreter (`python -m pip install -e "<skill_root>"`; `uv sync` is optional).
 - Node.js + npm available if the session needs HyperFrames or Remotion. HyperFrames currently requires Node.js 22+.
 - `yt-dlp`, HyperFrames, Remotion, Manim installed only on first use.
@@ -176,8 +177,9 @@ Helpers (`<skill_root>/helpers/transcribe.py`, `<skill_root>/helpers/render.py`,
 - **`bilibili_src.py <cmd>`** — Bilibili stock-source helper (good for ACG/anime/game OST and short clips). `search "<kw>" --n 5` lists candidates (bvid/title/UP主/duration); `probe-frames <BVid> --frames-out <edit>/verify/bili_wm/<BVid>` dumps ~1 fps PNG screenshots from a short low-res probe — **BEFORE using any Bilibili-sourced VIDEO as stock, Read those PNGs with multimodal vision and discard the clip if any burned-in watermark/logo/UP overlay is visible** (often top-right; YouTube/other platforms are NOT subject to this check); `download <BVid> --audio-out/--video-out [--cookies-from-browser <browser>]` pulls audio (BGM, no watermark concern) or video via yt-dlp. Video formats need a logged-in cookie (see below).
 - **Bilibili cookie acquisition:** pass `--cookies-from-browser <chrome|firefox|edge|safari|brave>`; yt-dlp reads the already-logged-in Bilibili cookie straight from the user's local browser (no manual export). Anonymous downloads are audio-only.
 - **`env_file.py`** — dotenv lookup and migrate. Canonical keys: `~/.config/video-use/.env` on all platforms (Windows: `%USERPROFILE%\.config\video-use\.env`). `--user-path` prints the local file; `--migrate` copies a leftover skill-root `.env` there so `npx skills update` cannot wipe keys.
-- **`inventory_stills.py`** — list stills, draw a y-tick overview for tall infographics, and crop full-width windows the agent already chose. Does **not** auto-slice by 16:9 viewport, color gaps, or OCR. Crops pad both ends by default (prefer extra neighbors over clipped goods). `region` in crop JSON is for `stable_motion.py --region`. See [静图分拣](#静图分拣硬性).
-- **`stable_motion.py`** — jitter-free push/scroll/pan of product stills. `--mode scroll` crawls vertically at a fixed 0.18 screens/s. `--mode pan-right` uses a natural wide image at 0.12 screen widths/s; near-16:9 images selected for detail appreciation get a centered 1.18× zoom and a slower 0.04 screen widths/s scan. On 16:9 footage this crops about 7.6% from the top and bottom, so reserve it for detail shots; use `push` for complete product views. Narrower images fall back to `push`. Scroll supports `--anchor top|center|bottom`, `--region 0.12,0.45`, and `--probe`; `pan-right` also supports `--probe` to inspect available travel and zoom. See [广告共用制作流程](#bilibili-product-promo-hard-recipe).
+- **`biliup_goods.py` / `biliup_ticket_images.py`** — `biliup_goods.py <商品 ID 或 URL> --cookie <cookies.json> --output <edit>/product_info.json` calls `biliup goods search` and saves the fact JSON; for ticket tasks whose local stills are insufficient, `biliup_ticket_images.py <票务链接或项目 ID> --output <edit>/ticket_assets` calls `biliup goods ticket-images` to download cover, banner, detail long images, venue and guest images, then writes `ticket_images.json` in that folder. `--detail-only` downloads only detail long images; `--list-only` lists URLs without downloading. Requires a biliup build with `goods ticket-images`.
+- **`inventory_stills.py`** — list stills, draw a y-tick overview for tall infographics (`--y-tick 100` for finer picks), and crop full-width windows the agent already chose (`--pad 16` by default; pass `--pad 0` when boundaries are exact). Does **not** auto-slice by 16:9 viewport, color gaps, or OCR. `region` in crop JSON is for `stable_motion.py --region`. See [静图分拣](#静图分拣硬性).
+- **`stable_motion.py`** — jitter-free motion for product stills (`static` / `focus` / `push` / `pull` / `pan-right` / `pan-left` / `scroll`). `--mode pull` reveals from a close-up back to full-axis fit without 4-sided blur padding (`--focus X,Y,ZOOM`, default zoom `1.08`). `--mode push` pushes gently toward an optional `--focus` center (default `1.045`). Both accept `--easing ease|linear` (default `ease`). `--mode pan-right` / `pan-left` scans wide images at 0.12 screen widths/s, or near-16:9 detail shots at 1.12× zoom and 0.04 screen widths/s; pass `--anchor top|center|bottom` to protect heads or bases. `--mode scroll` crawls vertically at a fixed 0.18 screens/s (`--anchor`, `--region`). `--mode focus` takes `--focus X,Y,ZOOM` and optional `--preserve-aspect`. All modes support `--probe`. See [静图分镜模式与用法](#静图分镜模式与用法).
 - **`mix_ad_audio.py`** — locked promo mix (voice -13 LUFS, BGM -27 LUFS), with limiter delay compensation. Rejects narration longer than the actual video stream before mixing; rebuild the visual timing or narration/subtitles together instead of truncating speech. Promo mode only.
 - **`build_tts_subtitles.py` / `verify_tts_subtitles.py` / `ad_subtitles.py`** — verbatim single-line Chinese captions for promo TTS. Promo mode only.
 
@@ -580,9 +582,9 @@ The rules here are production standards, not taste. For ordinary goods, product/
 
 | 参数 | 占位 | 说明 |
 |------|------|------|
-| 商品 ID/链接 | `<商品 ID 或 URL>` | 普通商品调用 `biliup_goods.py`；赏商品调用 `lottery_goods.py`，不凭名称猜测 |
+| 商品 ID/链接 | `<商品 ID 或 URL>` | 普通商品和票务先调用 `biliup_goods.py` 获取商品／票务详情；赏商品调用 `lottery_goods.py`，不凭名称猜测 |
 | 成片时长 | `<时长>` | 只从用户提示词读取；缺失时追问，不默认任何时长 |
-| 素材文件夹 | `<文件夹路径>` | 商品图片、效果图所在目录 |
+| 素材文件夹 | `<文件夹路径>` | 商品图片、效果图所在目录；票务任务本地素材过少时可用 biliup 票务图片补充 |
 | 参考声音 | `<.mp3>` | Fish Audio 声音克隆参考音频（建议 ≥10 秒、干净单人声） |
 | BGM 风格 | `<风格>` | 检索关键词（作品名、OST、曲风）；只用于在 YouTube / Bilibili 找现成 BGM，禁止据此生成音乐 |
 | TTS 风格提示词 | `<用户提示词>` | 可选；Fish Audio 默认不使用。仅当用户明确要求语速/音量等，才写入 `--extra_params` |
@@ -591,12 +593,14 @@ The rules here are production standards, not taste. For ordinary goods, product/
 
 **一番赏／魔力赏分支**：步骤 1–2 直接运行 `lottery_goods.py`，读取奖池清单、接口原图及图质报告，不查看商品页面；促销和挂载信息由 `biliup_goods.py` 补充。步骤 5 按奖级选品，步骤 6 审阅竖屏模板，步骤 8 用 `lottery_cards.py` 渲染，步骤 11 使用 `--profile lottery-portrait` 和 16 字单行上限。接口不完整时补齐 helper 后重新采集，详细命令及验收见 [lottery.md](references/lottery.md)。其余口播、混音、封面与投稿流程继续适用。
 
-1. **先采集商品事实和促销**：必须使用 `biliup goods search`，不要先凭商品名或图片文件名写文案。推荐运行：`python "<skill_root>/helpers/biliup_goods.py" <商品 ID 或 URL> --cookie <cookies.json> --output <edit>/product_info.json`。该 helper 只负责调用 biliup 并保存 JSON，不复制商品接口逻辑；需要指定 Release 二进制时加 `--biliup-bin <绝对路径>`。核对返回的 `itemId`、`goodsName`、`detail.kind`、`detail` 和 `detail.promotions`。会员购逐项查看活动有效期、券门槛/资格、活动说明、赠品和 SKU 对应的价格/库存/活动标签；票务按接口实际返回字段处理。只写已核实且适用于目标 SKU 的优惠；区分已生效与未开始的活动，未开始时按下文促销状态规则处理，标价/票价默认仅作后台核验。普通商品的材质等属性不得作为文案卖点；数码及功能型商品按对应类型规则使用经核实的技术参数。商品事实以 JSON 为准，无法从中得到的卖点不得写入文案；事实字段不是必须逐项播报的清单。
-2. **清点素材（静图分拣在文案之前）**：`ffprobe` 检查视频素材。静图必须按 [静图分拣](#静图分拣硬性) 跑 `inventory_stills.py`、看每张原图和长图 y 刻度总览，先识别实际栏目与主体，再判断可上镜的局部并裁窗复核，写入 `<edit>/stills_inventory.md`。将 `product_info.json` 的图片/属性与本地素材逐项对照；按栏目记录上镜 / 只取信息 / 弃用，再写口播。同一张图允许不同栏目有不同判定，不能只因整图字多就排除其中的实物、人物或活动画面。活动另做 [素材与主视觉复用审核](references/convention.md#活动选材与主视觉复用审核)。
+**票务／漫展分支**：步骤 1 先用 `biliup_goods.py` 获取票务详情（`detail.kind == "ticket"`）；步骤 2 先挑拣本地素材，不足时按档位调用 `biliup_ticket_images.py` 补图并去重并入 `<edit>/stills_inventory.md`。触发档位、Cookie 衔接、命名对照和去重规则统一以 [票务素材采集与分拣](references/convention.md#票务素材采集与分拣) 为准；其余口播、混音、封面与投稿流程继续适用。
+
+1. **先采集商品事实和促销**：必须使用 `biliup goods search`，不要先凭商品名或图片文件名写文案。推荐运行：`python "<skill_root>/helpers/biliup_goods.py" <商品 ID 或 URL> --cookie <cookies.json> --output <edit>/product_info.json`。该 helper 只负责调用 biliup 并保存 JSON，不复制商品接口逻辑；需要指定 Release 二进制时加 `--biliup-bin <绝对路径>`。核对返回的 `itemId`、`goodsName`、`detail.kind`、`detail` 和 `detail.promotions`。会员购逐项查看活动有效期、券门槛/资格、活动说明、赠品和 SKU 对应的价格/库存/活动标签；票务核对 `detail.kind == "ticket"` 及 `detail.summary`、`detail.description`、`detail.city`、`detail.venue`、`detail.address`、`detail.dates`、`detail.merchant`、`detail.cover`、`detail.banner`、`detail.venueImage`、`detail.detailImages`、`detail.guestImages`、`detail.images`，活动事实以票务 JSON 为准，不凭本地图片文件名或海报猜测。只写已核实且适用于目标 SKU 的优惠；区分已生效与未开始的活动，未开始时按下文促销状态规则处理，标价/票价默认仅作后台核验。普通商品的材质等属性不得作为文案卖点；数码及功能型商品按对应类型规则使用经核实的技术参数。商品事实以 JSON 为准，无法从中得到的卖点不得写入文案；事实字段不是必须逐项播报的清单。
+2. **清点素材（静图分拣在文案之前）**：`ffprobe` 检查视频素材。静图必须按 [静图分拣](#静图分拣硬性) 跑 `inventory_stills.py`、看每张原图和长图 y 刻度总览，先识别实际栏目与主体，再判断可上镜的局部并裁窗复核，写入 `<edit>/stills_inventory.md`。票务任务如需补图，按 [票务素材采集与分拣](references/convention.md#票务素材采集与分拣) 下载、去重并并入同一份分拣表（注明本地／biliup 来源）。将 `product_info.json` 的图片/属性与最终素材逐项对照；按栏目记录上镜 / 只取信息 / 弃用，再写口播。同一张图允许不同栏目有不同判定，不能只因整图字多就排除其中的实物、人物或活动画面。活动另做 [素材与主视觉复用审核](references/convention.md#活动选材与主视觉复用审核)。
 3. **评估并按相关性分层收集视频素材**：先依据静图分拣结果判断是否需要外部动态画面。检索必须按“**商品本体/具体人物 → 具体作品设定 → 其他相关动漫或游戏**”逐层降级，不得为了方便直接使用泛相关片段：A 先找该商品、该 SKU、该手办或商品官方展示视频；B 找不到合适商品视频，再找商品对应的具体角色官方片段；C 仍不足，再找该角色所属作品的官方 OP / ED / Trailer；D 以上都找不到能服务叙事的镜头，才允许使用其他相关动漫或游戏片段，且必须能解释其与商品氛围的关系。每层内 YouTube 与 Bilibili 平级，相关性高于平台便利。外部动态画面只能承担一个明确任务：建立作品世界观、在角色/设定转换时提供承接，或在连续静态画面后重置节奏；若没有能完成该任务的官方镜头，或它会遮蔽商品细节，就不使用。YouTube 用 `yt-dlp` 检索并下载视频；Bilibili 先用 `python "<skill_root>/helpers/bilibili_src.py" search "<关键词>" --n 5` 找到 BV 号，再运行 `python "<skill_root>/helpers/bilibili_src.py" probe-frames <BVid> --frames-out <edit>/verify/bili_wm/<BVid>` 抽帧，用多模态能力 Read 这些 PNG 目检是否有烧录水印/Logo/UP 角标（常见于右上角），确认无水印后必须用 `python "<skill_root>/helpers/bilibili_src.py" download <BVid> --video-out <输出路径>` 下载**视频画面**（需要时加 `--cookies-from-browser <browser>`），而非只下载音频。仅当素材来自 Bilibili 时需要该水印检查；YouTube/其他平台来源的视频无需水印检测。若选择视频，记录检索层级、关键词、来源、源时间码、计划插入的口播语义点；成片输出时间窗等「TTS 配音与词级转写」完成后再填，不为凑数量下载或插入。
 4. **检索设定**：在 <https://zh.moegirl.org.cn/> 查找产品相关动漫设定与梗，供文案使用；设定只能补充世界观，不能替代 `product_info.json` 的商品事实。
 5. **撰写文案**：按 [文案规范](#文案规范口播脚本)起草口播文案。先用 `product_info.json` 的 `detail.summary` 建立角色/商品事实清单，再把 `detail.promotions` 中已核实且适用于目标 SKU 的优惠按实际生效状态自然写进口播；普通商品不写材质、尺寸、规格、配料、工艺等属性，数码及功能型商品可围绕已核实的技术参数组织叙事。漫展依据票务实际字段，按 [漫展视频构成](references/convention.md#漫展视频构成) 安排段落与对应画面，按时长取舍。再将上镜镜头对应保留窗口；密字图里若有相关活动规则，只提炼准确门槛和期限写进口播（字幕随口播），画面改用其他上镜素材。判定为弃用的条目两端都不进。
-6. **确认方案**：把文案 + 素材搭配展示给用户，确认后再制作（文案是创作性产物，先确认避免返工）。必须附上静图分拣表（上镜 / 只取信息 / 弃用，含理由）；上镜的长图写出 `--region`。搭配只钉「哪句对哪张图 / 哪一窗」，不要把估出来的秒数当成最终镜头时长。活动必须在 `<edit>/stills_inventory.md` 附分镜搭配及复用审核：每段写实际画面主体、原图／栏目、主视觉组和选择理由，检查可用非主视觉栏目为何没有进入分镜。不同文件的横竖版主视觉不能算作不同内容。若选择了动态视频，标明它服务的口播语义点；输出时间窗等「TTS 配音与词级转写」完成后再填。若未选择，说明商品图如何独立完成节奏。不能只列 BGM 或下载链接。
+6. **确认方案**：把文案 + 素材搭配展示给用户，确认后再制作（文案是创作性产物，先确认避免返工）。必须附上静图分拣表（上镜 / 只取信息 / 弃用，含理由与本地／biliup 来源）；上镜的长图写出 `--region`。搭配只钉「哪句对哪张图 / 哪一窗」，不要把估出来的秒数当成最终镜头时长。活动必须在 `<edit>/stills_inventory.md` 附分镜搭配及复用审核：每段写实际画面主体、原图／栏目、主视觉组和选择理由，检查可用非主视觉栏目为何没有进入分镜。不同文件的横竖版主视觉不能算作不同内容。若选择了动态视频，标明它服务的口播语义点；输出时间窗等「TTS 配音与词级转写」完成后再填。若未选择，说明商品图如何独立完成节奏。不能只列 BGM 或下载链接。
 7. **TTS 配音（画面之前）**：按 [Voiceover / TTS](#voiceover--tts-when-requested) 生成**整段**口播，不要按句多次合成。立刻 `python "<skill_root>/helpers/transcribe.py" <口播音频> --edit-dir <edit> --provider paraformer`。用这份词级转写，把确认方案里的每一句口播映射到时间窗：镜头 `i` 从该句第一个字的 `start` 起，到下一句第一个字的 `start` 止（最后一句到音频结尾）。句间停顿并入当前镜头，使各镜 `--duration` 之和等于口播 `ffprobe` 时长。禁止用手估秒数渲画面。后续字幕复用这份转写缓存，音频未改不得重跑。
 8. **合成视频**：按上一步的时间窗渲染画面（`stable_motion.py --duration`、OP/ED 裁切都用该窗）。活动先用真实时间窗更新分镜搭配，汇总同组主视觉的出现次数和累计时长，完成复用审核后再渲染。动态视频仅在其计划的语义点实际进入时间轴，不得作为与口播无关的固定装饰。商品静图与穿插视频之间必须用 `<skill_root>/helpers/transitions.py` 做画面转场，禁止 `-c copy` 硬切拼接。转场默认 `--keep-duration`，画面总长必须仍等于口播时长。
 9. **检索并下载 BGM**：按 [混音规范](#混音规范人声为主数值硬性)从 **YouTube 或 Bilibili** 找到与产品/作品相关的现成 OST 或 BGM 并下载音频。禁止用 AI 或本地合成生成 BGM。
@@ -617,6 +621,8 @@ The rules here are production standards, not taste. For ordinary goods, product/
 
 长图会出现在很多素材里（商品详情、规格分栏、活动海报、KV 等）。先看画面适不适合上镜，再看文字里有没有口播需要的重点。下面的切窗流程对所有长图通用；**哪一类算镜头、哪一类只进口播**，按素材类型用后面的题材约束，不要拿某一次任务的栏目名去套所有图。
 
+票务任务下载到 `<edit>/ticket_assets` 的官方图片同样必须按本节流程分拣并写入 `<edit>/stills_inventory.md`；命名对照与去重规则见 [票务素材采集与分拣](references/convention.md#票务素材采集与分拣)，下载图不能绕过静图分拣或活动主视觉复用审核。
+
 #### 长图提取关键信息
 
 目标是找出**能当镜头的栏目**：一段栏目标题，加上它解释的那块画面（产品图、参数卡、卖点图等）。不是把长图切成等高条。禁止用 16:9 视窗等分、颜色空隙、OCR 禁切线自动切片——那些会切断标题与画面，或把密字表切成假镜头。
@@ -624,7 +630,7 @@ The rules here are production standards, not taste. For ordinary goods, product/
 1. **出总览**：`python "<skill_root>/helpers/inventory_stills.py" "<素材文件夹>" --overview-dir "<edit>/verify/overview"`。`tall: true` 的图写出 `{stem}_overview.jpg`（瘦长缩略，每 200px 标原图 y）。3:4 KV、方图、横图不画总览，直接看原图。
 2. **先识别栏目再分拣**：打开每张原图，记录图上可见标题与实际主体；长图对照总览逐栏查看。禁止只凭文件名、缩略图字密程度或图的尺寸决定去留。含多种内容的图分别判定各栏，例如规则文字只取信息，但同图清楚的奖品／周边图片可以评估上镜；人物头像与姓名卡不能误记为纯文字名录。整图不适合直接展示，不等于没有可用局部。
 3. **对候选上镜栏目定窗**：在总览上按栏目估 `y0–y1`，裁图复核后才最终判定。一个窗口承接一个完整信息单元（可见标题／名称 + 对应画面）；长栏可选完整一组人物或作品卡片，保留各自名称和主体，不必滚完整页。仍然整宽只裁上下，不自动等分或按 OCR 切片。不要为了凑 16:9 去切。总览估 y 会有误差，**宁可多带一点相邻栏目，也不要把本栏切残**。套装、对比、多件展示要把这一栏里的主体都框进去，不要为了画面干净而裁短。
-4. **裁窗并看图补全**：`python "<skill_root>/helpers/inventory_stills.py" --crop --folder "<素材文件夹>" --out-dir "<edit>/verify/stills" --window <name>,<source>,<y0>,<y1>`（可重复 `--window`；默认上下各扩 80px）。必须打开每张裁图：本栏主体（图、关键数字、名称）被切掉就**加大窗口再裁**。边上带进下一栏可以留着，禁止为了「收干净」往里收。JSON 里的 `region` 给 `stable_motion.py --region`。
+4. **裁窗并看图补全**：`python "<skill_root>/helpers/inventory_stills.py" --crop --folder "<素材文件夹>" --out-dir "<edit>/verify/stills" --window <name>,<source>,<y0>,<y1>`（可重复 `--window`；默认上下各扩 16px，边界精确时可加 `--pad 0`，需要更细刻度可在出总览时加 `--y-tick 100`）。必须打开每张裁图：本栏主体（图、关键数字、名称）被切掉就**加大窗口再裁**。边上带进下一栏可以留着，禁止为了「收干净」往里收。JSON 里的 `region` 给 `stable_motion.py --region`。
 5. 读到的标题可用 `python "<skill_root>/helpers/inventory_stills.py" --suggest-role "<可见标题>"` 做核对。这是标题用词提示，不是终裁；商品详情以看图为准。
 6. 写入 `<edit>/stills_inventory.md` 后再写文案。表格至少包含：文件与栏目、判定、可见标题与主体、用法（上镜写裁图路径和 `--region`，或「不进画面 + 口播要点」，或「两端都不用」）、理由。同图多栏可写多行；不确定内容先回看原图，不能用模糊的“密集说明”代替识别。
 
@@ -643,6 +649,7 @@ The rules here are production standards, not taste. For ordinary goods, product/
 ### 图片素材规范
 
 - **选图优先级**：商品以本体图为主，尽量多使用主图，少量使用仍清楚可读的详情图。活动以各段内容匹配的主视觉、人物／节目、作品、玩法或实物栏目组织分镜，详见 [活动选材](references/convention.md#活动选材与主视觉复用审核)，不把商品“多使用主图”的偏好套成活动主视觉循环。
+- **票务补图**：票务／漫展任务优先使用本地素材；本地素材不足时按 [票务素材采集与分拣](references/convention.md#票务素材采集与分拣) 补充、去重并合并做复用审核。
 - **文字过密**：纯密字栏目默认不上镜；混合图先评估可用的视觉栏目。局部仍无法上镜时，相关重点可以写进口播和字幕，画面换别的合适素材；没有可讲重点或可用画面才整张丢掉。不要把密字图滚进成片充数。
 - **画面适配**（每张图进入 1920×1080 画布时）：
   - **带透明通道的抠像图（PNG）必须先铺底**：透明区会被渲染成黑底，`stable_motion.py` 的模糊填充也取不到有效背景，成片会出现大面积黑场。先用 PIL 把图 `alpha_composite` 到一个浅色渐变底（与商品 KV 同色系）并存成不透明 JPG，再送 `--mode push`。
@@ -651,15 +658,27 @@ The rules here are production standards, not taste. For ordinary goods, product/
 - 文案与上镜画面尽量匹配：讲到哪张上镜的图、哪一段长图，就展示哪一段。只取信息、不上镜的句子，用其他上镜素材垫画面。
 - **镜头时长**：`--duration` 必须用 执行流程的「TTS 配音与词级转写」阶段从口播转写算出的时间窗，禁止手估或按图有多长反推。滚动速度仍固定 0.18 屏/秒，不因某句变长而加速刷完整张。
 
-#### 动态图片分镜稳定性
+#### 静图分镜模式与用法
 
-- 商品主图可采用缓慢中心推镜，横向宽图可采用向右扫镜，详情长图可采用缓慢纵向滚动；背景、清晰前景和暗角先各生成一次静态资产，再由同一条视频滤镜链驱动运动。不得为每一帧重新生成背景或前景位图。
-- **运动参数必须连续**：推镜缩放以输出帧编号计算同一条连续曲线，并在滤镜中以浮点表达式执行。推镜清晰前景在结束帧应约占满画面高度，不要以明显留白的小图结束。长图只有在等比例缩放后超出一屏高度至少 **15%** 时才滚动；未达到阈值的短长图保持整图、等比例放大到接近满高并走推镜。需要滚动时，滚动必须对时间 `t` **匀速**（固定像素/秒），滚完用 `min()` 停在末帧；禁止用 `n/(frames-1)` 把整段行程摊满镜头时长，那会让短窗口几乎不动、长窗口被拉成不同速度。禁止在逐帧循环中对缩放后的宽高、居中坐标或裁切坐标使用 `int()` / `//` 后再渲染；这会产生“停一帧、跳一像素”的抖动。
-- 缩放与滚动不能分别用不同的取整坐标系计算。长图滚动的可用纵向范围必须基于**当前帧**缩放后的图像高度计算；否则缩放变化会使裁切位置不连续。
-- 中心推镜推荐用 FFmpeg `zoompan` 的 `on`（输出帧编号）驱动；纵向滚动用 `overlay` 的连续时间表达式，横向扫镜用 `crop` 的连续 x 表达式。模糊背景只用于填补画布边缘，不能替代清晰前景的轻放大来展示细节。该方案避免 Python/PIL 按帧缩放带来的整数舍入抖动，也避免大量 PNG 序列写入造成的性能问题。
-- **统一实现**：按镜头需要选模式，**不要对所有图片强制推镜**。大图或构图已经完整的主视觉可用 `--mode static`（等比例对齐画幅高度、静态清晰展示，居中叠放模糊背景，不强行放大推镜）；讲到某个局部（面部、武器、底座、配件等）时可用 `--mode focus --focus x,y,zoom`（以原图归一化中心 `x,y` 按 `zoom` 倍率做静态特写，例如 `--focus 0.5,0.28,1.6`；默认 `0.5,0.5,1.4`；始终等比贴满画幅高度或宽度之一，避免出现四周都是模糊背景的小图）；需要轻微动态感时用 `--mode push`；超宽图或细节横扫用 `--mode pan-right`（固定 0.12 屏宽/秒；近 16:9 细节图中心放大约 1.18× 后 0.04 屏宽/秒，完整商品主图不要用此策略，更窄图像回退到 `push`）；详情/信息长图用 `--mode scroll`（固定 0.18 屏/秒；过长则裁窗，滚完停住，不要手写更快的 duration 去追完整张）。它会检测操作系统：**macOS 使用 1.5× 输出画布、Lanczos 下采样和 `h264_videotoolbox` 硬编码**，其他系统保留 **2× 输出画布和 `libx264` CRF 编码**。禁止退回到逐帧 `scale` 加 `overlay` 的组合。
-- **调用示例**：高度对齐静态展示：`python "<skill_root>/helpers/stable_motion.py" "<videos_dir>/主图.jpg" -o "<edit>/clips_visual/main_static.mp4" --mode static --duration 5`；局部特写：`python "<skill_root>/helpers/stable_motion.py" "<videos_dir>/主图.jpg" -o "<edit>/clips_visual/detail_focus.mp4" --mode focus --focus 0.5,0.28,1.6 --duration 4`；轻推镜：`... --mode push --duration 6`；横向赏析：`... --mode pan-right --duration 6`；商详长图：`... --mode scroll --duration 7`（对顶部 `--anchor top`，对中段 `--region 0.28,0.62`）。`--probe` 可检查 `static` / `focus` / `pan-right` / `scroll` 的裁窗计划。
-- **自检**：动态图片分镜生成后，逐段以 1× 速度查看首段、中段、末段，并抽取连续 10 帧检查运动方向只前进、不回跳；发现抖动时必须修正运动表达式后重渲染，不得改用静态图规避问题。
+统一通过 `<skill_root>/helpers/stable_motion.py` 生成所有静图分镜，按镜头意图选择模式，**不要对所有图片强制推镜**，也不要自行拼凑逐帧缩放滤镜。
+
+| 模式 | 适用场景 | 关键参数 |
+|------|----------|----------|
+| `--mode static` | 构图完整的主视觉或需定格展示的大图 | `--duration` |
+| `--mode focus` | 静态局部特写（面部、武器、底座、配件） | `--focus X,Y,ZOOM`（默认 `0.5,0.5,1.4`）；竖图/方图保完整高度时加 `--preserve-aspect` |
+| `--mode push` | 轻微推近（起点满轴不留小图边） | 可选 `--focus X,Y,ZOOM`（默认 `0.5,0.5,1.045`）、`--easing ease\|linear`（默认 `ease`） |
+| `--mode pull` | 大特写由近到远拉回全貌（终点贴满画幅至少一轴，不产生四周模糊留白） | 可选 `--focus X,Y,ZOOM`（默认 `0.5,0.5,1.08`，细节揭幕常用 `1.3–1.5`）、`--easing ease\|linear`（默认 `ease`） |
+| `--mode pan-right` / `pan-left` | 超宽图（0.12 屏宽/秒）或近 16:9 细节图横扫（约 1.12× 轻放大、0.04 屏宽/秒，上下各约裁 5.4%） | `--anchor top\|center\|bottom`（保头选 `top`，保底座选 `bottom`，默认 `center`）；完整商品主图勿用此模式 |
+| `--mode scroll` | 明显超出一屏的商详/信息长图（固定 0.18 屏/秒，滚完停末帧） | `--anchor top\|center\|bottom`、`--region START,END`；过短长图会自动回退为 `push` |
+
+- **调用示例**：
+  - 静态展示：`python "<skill_root>/helpers/stable_motion.py" "<videos_dir>/主图.jpg" -o "<edit>/clips_visual/main_static.mp4" --mode static --duration 5`
+  - 静态局部特写：`... --mode focus --focus 0.5,0.28,1.6 --duration 4`（竖图可加 `--preserve-aspect`）
+  - 焦点轻推镜：`... --mode push --focus 0.5,0.34,1.08 --duration 5`
+  - 由近到远拉镜：`... --mode pull --focus 0.5,0.34,1.40 --duration 4`
+  - 横向扫镜：`... --mode pan-left --anchor top --duration 5`
+  - 商详长图滚动：`... --mode scroll --region 0.28,0.62 --duration 7`
+- **预检与自检**：渲染前可加 `--probe` 查看 JSON 裁窗与运动计划；生成后逐段以 1× 速度检查首帧、中帧、尾帧，确认主体无误裁、运动流畅且方向不回跳。发现问题须修正参数重渲染。
 
 ### 视频素材规范
 
@@ -785,4 +804,10 @@ The rules here are production standards, not taste. For ordinary goods, product/
 使用 skill: video-use 任务：制作一个关于「明日香」手办的宣传广告视频，时长 <时长>。
 素材在 <素材文件夹> 中。参考声音用 <参考音频.mp3>，
 BGM 风格：电音。
+```
+
+```text
+使用 skill: video-use 任务：制作一个关于「<漫展名称>」的漫展宣传视频，时长 <时长>。
+票务链接：<show.bilibili.com 票务详情页链接>。素材在 <素材文件夹> 中（本地素材不足时可用 biliup 票务图片补充）。
+参考声音用 <参考音频.mp3>，BGM 风格：<风格>。
 ```

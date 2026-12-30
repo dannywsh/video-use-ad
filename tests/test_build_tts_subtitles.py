@@ -192,6 +192,47 @@ class VerifyTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             V.assert_single_line_cues(srt, 18)
 
+    def test_short_cue_warnings_flags_orphan_stubs(self):
+        srt = "1\n00:00:00,000 --> 00:00:01,000\n特别好看的细节\n\n2\n00:00:01,000 --> 00:00:02,000\n灵动\n\n"
+        warnings = V.short_cue_warnings(srt)
+        self.assertEqual(len(warnings), 1)
+        self.assertIn("灵动", warnings[0])
+
+
+class SemanticLinesTests(unittest.TestCase):
+    def _words_for(self, script):
+        words = []
+        clock = 0.0
+        for ch in B.normalized_characters(script):
+            words.append({"type": "word", "text": ch, "start": round(clock, 3), "end": round(clock + 0.12, 3)})
+            clock += 0.12
+        return words
+
+    def test_llm_semantic_lines_are_preserved_verbatim(self):
+        script = "这只伊蕾娜的蓝里斗篷迎风翻开特别灵动。"
+        semantic_lines = "这只伊蕾娜的蓝里斗篷\n迎风翻开特别灵动\n"
+        srt = B.build_srt(script, self._words_for(script), 18, 8, semantic_lines=semantic_lines)
+        self.assertEqual(V.srt_caption_bodies(srt), ["这只伊蕾娜的蓝里斗篷", "迎风翻开特别灵动"])
+        V.assert_script_matches_srt(script, srt)
+        V.assert_single_line_cues(srt, 18)
+
+    def test_llm_semantic_lines_reject_text_mismatch(self):
+        script = "这只伊蕾娜的蓝里斗篷迎风翻开特别灵动。"
+        bad_lines = "这只伊蕾娜的斗篷\n迎风翻开特别灵动\n"
+        with self.assertRaises(ValueError):
+            B.build_srt(script, self._words_for(script), 18, 8, semantic_lines=bad_lines)
+
+    def test_llm_semantic_lines_reject_overlong_line(self):
+        script = "这条语义断行故意超过十八个字用来验证拦截机制。"
+        bad_lines = "这条语义断行故意超过十八个字用来验证拦截机制\n"
+        with self.assertRaises(ValueError):
+            B.build_srt(script, self._words_for(script), 18, 8, semantic_lines=bad_lines)
+
+    def test_balanced_fallback_avoids_two_char_stub(self):
+        clause = "这款全新手办的披风细节用了多层渐变涂装工艺"
+        chunks = B.split_overlong_caption(clause, 18)
+        self.assertEqual([len(B.normalized_characters(c)) for c in chunks], [11, 10])
+
 
 if __name__ == "__main__":
     unittest.main()

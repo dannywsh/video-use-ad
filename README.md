@@ -11,6 +11,7 @@
 ## 功能特性
 
 - **魔力赏／一番赏竖屏视频**：接口采集真实奖品，可扩展 React / Remotion 模板生成 1080×1920、30fps 商品卡；支持奖级配色、参考价及同档合并。
+- **票务素材采集**：先通过 biliup 获取票务详情；本地素材不足时下载官方封面、头图、详情长图、场馆图和嘉宾图，再按静图分拣流程选材。
 
 - **自动去除填充词**（`嗯`、`啊`、结巴重复）和镜头间的空白
 - **自动调色**每段素材（暖调电影感、中性通透，或自定义 ffmpeg 链）
@@ -256,6 +257,16 @@ python "<skill_root>/helpers/biliup_goods.py" 13666878 \
 ```
 
 如果 `biliup` 不在 `PATH`，添加 `--biliup-bin /absolute/path/biliup`。`product_info.json` 是当前任务的事实来源；脚本不能从文件名或图片猜测商品卖点。已核实但未生效的优惠可提醒观众先加入购物车，届时符合活动条件再参与，不表述为已经生效或人人可享。
+
+票务视频同样先用 `biliup_goods.py` 获取票务详情（`detail.kind == "ticket"`，包含城市、场馆、日期、简介及封面、头图、详情长图、场馆图和嘉宾图 URL）。本地素材过少或缺少对应栏目时，再下载票务官方图片补充：
+
+```bash
+python "<skill_root>/helpers/biliup_ticket_images.py" \
+  "https://show.bilibili.com/platform/detail.html?id=1004629" \
+  --output "/absolute/path/videos/edit/ticket_assets"
+```
+
+默认下载全部票务图片并在输出目录写入 `ticket_images.json` 清单；`--detail-only` 只下详情长图，`--list-only` 只列 URL。下载的图片仍需用 `inventory_stills.py` 看图分拣，不能直接当作上镜素材。该功能需要支持 `goods ticket-images` 的 biliup 构建，旧版会提示升级。完整规则见 [票务素材采集与分拣](references/convention.md#票务素材采集与分拣)。
 
 ## 设计原则
 
