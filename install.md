@@ -15,7 +15,7 @@ Three things must exist on this machine:
 
 1. This skill installed from **`dannywsh/video-use-ad`** (not upstream `browser-use/video-use`). The root `references/` and nested `skills/bili-cover/` with its references ship with it; preserve these directories together with `helpers/`.
 2. `ffmpeg` on `$PATH` (plus optional `yt-dlp` for online sources).
-3. Credentials in the user-config `.env` (not the skill install folder): `~/.config/video-use/.env` on all platforms (Windows: `%USERPROFILE%\.config\video-use\.env`). `ELEVENLABS_API_KEY` for Scribe (default ASR), and/or `PARAFORMER_API_TOKEN` for Chinese Paraformer ASR. For default TTS add `FISH_API_KEY`. MiMo is optional and only if the user asks for it.
+3. Credentials in the user-config `.env` (not the skill install folder): `~/.config/video-use/.env` on all platforms (Windows: `%USERPROFILE%\.config\video-use\.env`). `ELEVENLABS_API_KEY` for Scribe (default ASR) or ElevenLabs TTS, and/or `PARAFORMER_API_TOKEN` for Chinese Paraformer ASR. For default TTS add `FISH_API_KEY`.
 
 And one thing must be true about the current agent:
 
@@ -105,7 +105,7 @@ If you can't tell which agent you're in, ask once.
 
 Resolve `USER_ENV` with `python "$SKILL_ROOT/helpers/env_file.py" --user-path`; it is normally `~/.config/video-use/.env` (Windows `%USERPROFILE%\.config\video-use\.env`), with `VIDEO_USE_ENV` / `XDG_CONFIG_HOME` overrides. Create the parent directory if needed. Write supplied keys there, never into the skill directory or footage directory. Never print a key, its prefix or the contents of `.env`; never commit `.env` or clobber unrelated entries.
 
-Transcription uses ElevenLabs Scribe by default, or Paraformer for Chinese ASR. Default TTS is Fish Audio. MiMo is opt-in only.
+Transcription uses ElevenLabs Scribe or Paraformer for Chinese ASR. Default TTS is Fish Audio (ElevenLabs is optional).
 
 #### Credential discovery before asking the user
 
@@ -173,10 +173,6 @@ curl -s -o /dev/null -w '%{http_code}\n' "$PARAFORMER_API_URL/health"
 #### Fish Audio (default TTS)
 
 Check `FISH_API_KEY` with the same parser and update the corresponding entry only if missing. Default Fish Audio voice clones stay private.
-
-#### MiMo (opt-in only)
-
-Check and ask for `MIMO_API_KEY` only if the user explicitly wants MiMo; use the same parser and persistence rules.
 
 ### 6. Verify end-to-end
 

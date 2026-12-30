@@ -6,7 +6,7 @@
 
 **对话驱动的视频剪辑工具** — 把原始素材丢进文件夹，和 AI 助手对话，得到 `final.mp4`。适用于口播、混剪、教程、旅行、访谈等任意内容，无需预设或菜单。
 
-本项目基于 [browser-use/video-use](https://github.com/browser-use/video-use) 二次开发，新增了小米 MiMo 与 Fish Audio TTS 配音支持。
+本项目基于 [browser-use/video-use](https://github.com/browser-use/video-use) 二次开发，专注于 B站商品／漫展／赏类宣传视频制作，并新增 Fish Audio TTS 声音克隆配音支持。
 
 ## 功能特性
 
@@ -19,7 +19,7 @@
 - **商品镜头转场**，可逐个连接选择柔和方向推移、短溶解、淡黑或硬切
 - **30ms 音频淡入淡出**，每个剪辑点都不会出现爆音
 - **烧录字幕**，普通剪辑默认两词大写分块、可自定义；广告使用固定中文单行样式
-- **AI 配音（TTS）**，支持 ElevenLabs、MiMo、Fish Audio 三个 provider；Fish Audio 支持私有可复用的声音克隆
+- **AI 配音（TTS）**，支持 Fish Audio（默认，私有可复用的声音克隆）与 ElevenLabs
 - **生成动画叠加层**，支持 HyperFrames、Remotion、Manim 或 PIL，可在当前代理下串行生成或通过并行子代理生成
 - **渲染输出自检**，在每个剪辑边界自动评估后才展示结果
 - **会话记忆持久化**到 `project.md`，下次继续编辑时无缝衔接
@@ -39,7 +39,6 @@ Read install.md first to install this repo, wire up ffmpeg, register the skill w
 - **ElevenLabs API Key**（Scribe 默认 ASR / ElevenLabs TTS 时必需）— 词级转写、说话人分离，在 [elevenlabs.io/app/settings/api-keys](https://elevenlabs.io/app/settings/api-keys) 获取
 - **Paraformer Token**（中文 ASR 可选）— 托管 FunASR Paraformer-large，适合中文口播字幕时间戳；写入 `PARAFORMER_API_URL` 与 `PARAFORMER_API_TOKEN`
 - **Fish Audio API Key**（默认 TTS / 声音克隆）— 在 [Fish Audio](https://fish.audio) 获取
-- **MiMo API Key**（可选）— 仅当明确要求 MiMo 配音时需要，在 [mimo.mi.com](https://mimo.mi.com) 获取
 
 然后进入素材文件夹启动助手：
 
@@ -95,7 +94,6 @@ brew install yt-dlp             # 可选，用于下载在线素材
 
 mkdir -p ~/.config/video-use
 cp .env.example ~/.config/video-use/.env   # 填 FISH_API_KEY，以及 ELEVENLABS_API_KEY 或 PARAFORMER_API_TOKEN
-# MIMO_API_KEY 仅在使用 MiMo 时需要
 chmod 600 ~/.config/video-use/.env         # Windows 可省略 chmod
 # Windows PowerShell:
 # New-Item -ItemType Directory -Force "$env:USERPROFILE\.config\video-use" | Out-Null
@@ -110,7 +108,8 @@ video-use-ad/
 ├── references/           # 仅保留题材细节
 │   ├── product.md        # 手办／普通商品，含数码与功能型商品例外
 │   ├── convention.md     # 展会／音乐会等活动的叙事、选材与标题
-│   └── lottery.md        # 一番赏／魔力赏竖屏：采集、图质评估、商品卡及字幕
+│   ├── lottery.md        # 一番赏／魔力赏竖屏：采集、图质评估、商品卡及字幕
+│   └── general-edit.md   # 通用多机位／口播剪辑参考（按需读取）
 ├── install.md            # 首次安装指引
 ├── helpers/              # 核心脚本
 │   ├── transcribe.py         # ASR：ElevenLabs Scribe 或 Paraformer
@@ -119,7 +118,7 @@ video-use-ad/
 │   ├── timeline_view.py      # 生成胶片+波形+文字标签的可视化图
 │   ├── render.py             # EDL 渲染为 final.mp4
 │   ├── grade.py              # 渲染输出自检
-│   └── tts.py                # AI 配音（ElevenLabs + MiMo + Fish Audio）
+│   └── tts.py                # AI 配音（Fish Audio + ElevenLabs）
 ├── static/               # 文档图片资源
 ├── skills/               # 子技能（manim-video、bili-cover）
 ├── pyproject.toml        # Python 依赖
@@ -164,7 +163,7 @@ AI 从不"看"视频，而是**读**视频 — 通过两层信息获得词级精
 
 ## AI 配音（TTS）
 
-`helpers/tts.py` 统一支持三个 provider。**默认 Fish Audio**。仅当用户点名 MiMo 或 ElevenLabs 时才换。使用声音克隆前，请确认你拥有该声音的授权。
+`helpers/tts.py` 支持 Fish Audio（默认）和 ElevenLabs。仅当用户点名 ElevenLabs 时切换。使用声音克隆前，请确认你拥有该声音的授权。
 
 ### Fish Audio（默认）
 
@@ -191,21 +190,6 @@ Fish Audio 克隆始终创建为 `private`；其 API Key 置于同一 `.env` 的
 python "<skill_root>/helpers/tts.py" --provider elevenlabs --voice <voice_id> --text "你好" --output /absolute/path/videos/edit/voiceover/out.mp3
 ```
 
-### 小米 MiMo（仅当用户点名时）
-
-```bash
-# 预置音色（冰糖、茉莉、苏打、白桦、Mia、Chloe、Milo、Dean 等）
-python "<skill_root>/helpers/tts.py" --provider mimo --mimo-model tts --voice 冰糖 --text "你好" --output /absolute/path/videos/edit/voiceover/out.wav
-
-# 文本描述定制音色
-python "<skill_root>/helpers/tts.py" --provider mimo --mimo-model voicedesign --style "温柔的女声" --text "你好" --output /absolute/path/videos/edit/voiceover/out.wav
-
-# 音频样本声音克隆（参考音频 ≤10MB，mp3/wav）
-python "<skill_root>/helpers/tts.py" --provider mimo --mimo-model voiceclone --reference-audio /absolute/path/sample.wav --text "你好" --output /absolute/path/videos/edit/voiceover/out.wav
-```
-
-MiMo API 为 OpenAI 兼容格式，base URL `https://api.xiaomimimo.com/v1`，非流式调用返回 base64 编码的 wav 音频。
-
 ## B 站商品宣传片（同一 skill 的硬配方）
 
 `video-use` 一种模式，不是第二个 skill。适合制作商品宣传片——商品主图轮播 + 动漫 OP/ED/Trailer 片段穿插 + ACG 梗口播文案 + Fish Audio 声音克隆配音 + 中文单行小字幕 + 标题封面。成片时长由用户在提示词里给出。
@@ -217,7 +201,7 @@ MiMo API 为 OpenAI 兼容格式，base URL `https://api.xiaomimimo.com/v1`，�
 素材在 <文件夹路径> 文件夹中。参考声音用 <.mp3>，BGM 风格：<风格>。
 ```
 
-从 [`SKILL.md`](SKILL.md) 选择模式，通用流程一次读取后在本会话复用。广告任务执行主文件中的 [共用制作流程](SKILL.md#bilibili-product-promo-hard-recipe)，再仅读取适用的 [商品要求](references/product.md)、[活动要求](references/convention.md) 或 [一番赏／魔力赏要求](references/lottery.md)，不逐阶段搜索通用参考文件。封面由 [bili-cover](skills/bili-cover/SKILL.md) 按对应模式处理：商品生成一张 16:9，查看构图后选择连续 `crop_center_x` 裁出 4:3；漫展直接使用官方宣传图，保留其原有文字、Logo、英文及票价，不调用生图。封面与 Manim 子技能仍保留实际使用的专业说明。
+从 [`SKILL.md`](SKILL.md) 选择模式，通用流程一次读取后在本会话复用。广告任务执行主文件中的 [执行流程（12 步）](SKILL.md#执行流程12-步)，再仅读取适用的 [商品要求](references/product.md)、[活动要求](references/convention.md) 或 [一番赏／魔力赏要求](references/lottery.md)，不逐阶段搜索通用参考文件。封面由 [bili-cover](skills/bili-cover/SKILL.md) 按对应模式处理：商品生成一张 16:9，查看构图后选择连续 `crop_center_x` 裁出 4:3；漫展直接使用官方宣传图，保留其原有文字、Logo、英文及票价，不调用生图。封面与 Manim 子技能仍保留实际使用的专业说明。
 
 ### 魔力赏／一番赏工具
 
@@ -276,7 +260,7 @@ python "<skill_root>/helpers/biliup_ticket_images.py" \
 4. **对内容类型零假设。** 先看、先问，再剪辑。
 5. **按模式应用规则。** 普通剪辑保留艺术自由，广告规范继续强制；关键硬规则以主入口为准。
 
-普通剪辑、工具说明、配音、动画、EDL、广告混音和字幕、投稿检查均在 [`SKILL.md`](SKILL.md)，按原有章节定位；普通剪辑详见 [The process](SKILL.md#the-process)。`references/` 只保留题材细节，不保留已经合并的通用参考或旧文件占位。辅助脚本始终从技能根目录解析；所有制作进程的临时目录指向素材目录下的 `edit/tmp/`。
+普通剪辑、工具说明、配音、动画、EDL、广告混音和字幕、投稿检查均在 [`SKILL.md`](SKILL.md)，按原有章节定位；普通剪辑详见 [general-edit.md](references/general-edit.md)。`references/` 只保留题材细节，不保留已经合并的通用参考或旧文件占位。辅助脚本始终从技能根目录解析；所有制作进程的临时目录指向素材目录下的 `edit/tmp/`。
 
 ### 商品介绍的转场
 
@@ -289,7 +273,7 @@ python "<skill_root>/helpers/transitions.py" "<edit>/overview.mp4" "<edit>/detai
 
 默认保留节目时长：每个出点会补足转场所需的尾帧，转场从原定剪辑点开始，口播和字幕时间不变。只有明确要缩短成片、并同步重做口播与字幕时，才使用 `--no-keep-duration`。
 
-固定整段口播的广告字幕始终对齐最终口播音频，不按画面转场重叠提前。`mix_ad_audio.py` 会在混音前检查实际视频流是否足够容纳完整口播，过短时失败并提示修正时间窗，避免静默截掉末句；限幅器启用延迟补偿。普通剪辑的声音随片段移动，两种转场模式均可使用，但字幕生成须采用与拼接一致的 `transition_handles` 设置，详见 [时间轴说明](SKILL.md#edl-format)。
+固定整段口播的广告字幕始终对齐最终口播音频，不按画面转场重叠提前。`mix_ad_audio.py` 会在混音前检查实际视频流是否足够容纳完整口播，过短时失败并提示修正时间窗，避免静默截掉末句；限幅器启用延迟补偿。普通剪辑的声音随片段移动，两种转场模式均可使用，但字幕生成须采用与拼接一致的 `transition_handles` 设置，详见 [时间轴说明](references/general-edit.md#edl-格式与转场)。
 
 相关回归测试：`tests/test_render_subtitle_timing.py`、`tests/test_transitions.py`、`tests/test_mix_ad_audio.py`。最后一项包含实际混音测试，验证语音起点、末尾保留及过短画面的拒绝行为，需要本地 FFmpeg/FFprobe。
 

@@ -1,63 +1,35 @@
 """Generate voiceover audio from text (TTS).
 
-Unified interface for multiple text-to-speech providers:
+Unified interface for text-to-speech providers:
 
+  - fish:       Fish Audio TTS and persistent private voice cloning (FISH_API_KEY)
   - elevenlabs: ElevenLabs text-to-speech (ELEVENLABS_API_KEY)
-  - mimo:       Xiaomi MiMo-V2.5-TTS (MIMO_API_KEY)
-                Supports preset voices, text-based voice design, and
-                audio-sample voice cloning.
-  - fish:       Fish Audio TTS and persistent voice cloning (FISH_API_KEY)
 
-Output is a plain audio file (wav/mp3) that can be mixed into a video
-with ffmpeg, e.g.:
-
-    ffmpeg -i video.mp4 -i voice.wav -filter_complex \
-      "[0:a]volume=0.3[bg];[bg][1:a]amix=inputs=2:duration=longest[a]" \
-      -map 0:v -map "[a]" -c:v copy -c:a aac -shortest out.mp4
+Output is a plain audio file (mp3/wav) that can be mixed into a video
+with ffmpeg.
 
 Usage:
     # Fish Audio (default) — needs --fish-voice-id or --reference-audio
     python helpers/tts.py "这段话用克隆声音" -o voice.mp3 --reference-audio sample.wav
     python helpers/tts.py "继续使用同一声线" -o voice.mp3 --fish-voice-id <fish_voice_id>
 
-    # ElevenLabs
-    python helpers/tts.py "Hello world" -o voice.mp3 --provider elevenlabs
-    python helpers/tts.py "Hello" -o voice.mp3 --provider elevenlabs --voice-id <elevenlabs_voice_id>
-
-    # MiMo preset voice
-    python helpers/tts.py "你好世界" -o voice.wav --provider mimo --voice 冰糖
-    python helpers/tts.py "Hey there" -o voice.wav --provider mimo --voice Chloe
-
-    # MiMo with natural-language style instruction
-    python helpers/tts.py "太棒了！" -o voice.wav --provider mimo \
-        --voice 苏打 --style "用兴奋上扬的语调，语速稍快"
-
-    # MiMo voice design (describe a voice from scratch)
-    python helpers/tts.py "欢迎收听" -o voice.wav --provider mimo \
-        --mimo-model voicedesign --style "一位温柔的中年女性，嗓音略带沙哑"
-
-    # MiMo voice clone (from an audio sample)
-    python helpers/tts.py "这段话用克隆声音" -o voice.wav --provider mimo \
-        --mimo-model voiceclone --reference-audio sample.mp3
-
     # Fish Audio advanced generation controls (JSON object)
     python helpers/tts.py "更稳定的旁白" -o voice.mp3 --fish-voice-id <fish_voice_id> \
         --extra_params '{"temperature": 0.5, "top_p": 0.7, "repetition_penalty": 1.2}'
 
+    # ElevenLabs
+    python helpers/tts.py "Hello world" -o voice.mp3 --provider elevenlabs
+    python helpers/tts.py "Hello" -o voice.mp3 --provider elevenlabs --voice-id <elevenlabs_voice_id>
+
     # Read text from a file
-    python helpers/tts.py --text-file script.txt -o voice.wav --provider mimo
+    python helpers/tts.py --text-file script.txt -o voice.mp3
 """
 
 from __future__ import annotations
 
 import argparse
-import base64
-import io
 import json
-import re
-import subprocess
 import sys
-import wave
 from pathlib import Path
 
 import requests
@@ -71,7 +43,6 @@ from env_file import load_env_value
 
 PROVIDER_ENV_KEYS = {
     "elevenlabs": "ELEVENLABS_API_KEY",
-    "mimo": "MIMO_API_KEY",
     "fish": "FISH_API_KEY",
 }
 
@@ -133,205 +104,6 @@ def synthesize_elevenlabs(
             f"ElevenLabs TTS returned {resp.status_code}: {resp.text[:500]}"
         )
     return resp.content
-
-
-# ---------------------------------------------------------------------------
-# MiMo TTS (OpenAI-compatible chat-completions endpoint with audio output)
-# ---------------------------------------------------------------------------
-
-MIMO_TTS_URL = "https://api.xiaomimimo.com/v1/chat/completions"
-
-MIMO_MODELS = {
-    "tts": "mimo-v2.5-tts",
-    "voicedesign": "mimo-v2.5-tts-voicedesign",
-    "voiceclone": "mimo-v2.5-tts-voiceclone",
-}
-
-MIMO_DEFAULT_VOICE = "mimo_default"
-
-# Preset voices for the base `mimo-v2.5-tts` model.
-MIMO_PRESET_VOICES = [
-    "mimo_default",
-    "冰糖", "茉莉", "苏打", "白桦",   # Chinese
-    "Mia", "Chloe", "Milo", "Dean",    # English
-]
-
-_MIME_TYPES = {
-    ".mp3": "audio/mpeg",
-    ".wav": "audio/wav",
-}
-
-
-def _encode_reference_audio(path: Path) -> str:
-    """Read an audio sample and return a data URI for MiMo voice cloning."""
-    suffix = path.suffix.lower()
-    mime = _MIME_TYPES.get(suffix)
-    if mime is None:
-        raise ValueError(
-            f"reference audio must be .mp3 or .wav, got {suffix}"
-        )
-    raw = path.read_bytes()
-    # MiMo limits the base64 payload to 10 MB.
-    if len(raw) > 10 * 1024 * 1024:
-        raise ValueError(
-            f"reference audio too large: {len(raw) / 1024 / 1024:.1f} MB "
-            "(limit 10 MB before base64)"
-        )
-    b64 = base64.b64encode(raw).decode("ascii")
-    return f"data:{mime};base64,{b64}"
-
-
-def reference_duration_seconds(path: Path) -> float:
-    """Read a reference-audio duration with ffprobe.
-
-    Input: an existing audio path. Returns: its duration in seconds.
-    Raises ValueError when the duration cannot be measured.
-    """
-    proc = subprocess.run(
-        [
-            "ffprobe", "-v", "error", "-show_entries", "format=duration",
-            "-of", "default=noprint_wrappers=1:nokey=1", str(path),
-        ],
-        capture_output=True,
-        text=True,
-    )
-    try:
-        return float(proc.stdout.strip())
-    except ValueError as exc:
-        raise ValueError(f"could not determine reference-audio duration: {path}") from exc
-
-
-def synthesize_mimo(
-    text: str,
-    api_key: str,
-    model: str = MIMO_MODELS["tts"],
-    voice: str = MIMO_DEFAULT_VOICE,
-    style_instruction: str | None = None,
-    reference_audio: Path | None = None,
-    audio_format: str = "wav",
-) -> bytes:
-    """Call MiMo-V2.5-TTS and return decoded audio bytes.
-
-    model:
-      - mimo-v2.5-tts            → preset voices (voice = voice name)
-      - mimo-v2.5-tts-voicedesign → voice designed from `style_instruction`
-      - mimo-v2.5-tts-voiceclone  → voice cloned from `reference_audio`
-
-    Per the MiMo API:
-      - The text to synthesize MUST be in the assistant message.
-      - A user message carries optional style/direction; for voicedesign
-        it is required and is the voice description.
-    """
-    headers = {
-        "Authorization": f"Bearer {api_key}",
-        "Content-Type": "application/json",
-    }
-
-    user_content = style_instruction or ""
-    messages = [
-        {"role": "user", "content": user_content},
-        {"role": "assistant", "content": text},
-    ]
-
-    # Resolve the `audio.voice` field based on the model.
-    if model == MIMO_MODELS["voiceclone"]:
-        if reference_audio is None:
-            raise ValueError(
-                "voiceclone model requires --reference-audio <path>"
-            )
-        voice_field: str | None = _encode_reference_audio(reference_audio)
-    elif model == MIMO_MODELS["voicedesign"]:
-        # voicedesign generates the voice from the user-message description;
-        # no voice id / sample is passed.
-        voice_field = None
-    else:
-        voice_field = voice
-
-    audio_payload: dict = {"format": audio_format}
-    if voice_field:
-        audio_payload["voice"] = voice_field
-
-    payload = {
-        "model": model,
-        "messages": messages,
-        "audio": audio_payload,
-    }
-
-    resp = requests.post(
-        MIMO_TTS_URL,
-        headers=headers,
-        json=payload,
-        timeout=600,
-    )
-    if resp.status_code != 200:
-        raise RuntimeError(
-            f"MiMo TTS returned {resp.status_code}: {resp.text[:500]}"
-        )
-
-    data = resp.json()
-    try:
-        audio_b64 = data["choices"][0]["message"]["audio"]["data"]
-    except (KeyError, IndexError, TypeError) as exc:
-        raise RuntimeError(
-            f"unexpected MiMo response structure: {json.dumps(data)[:500]}"
-        ) from exc
-    return base64.b64decode(audio_b64)
-
-
-def split_text_for_mimo(text: str, maximum_characters: int) -> list[str]:
-    """Split a long MiMo script at sentence boundaries without omitting text.
-
-    Input: source script and a positive per-request character limit. Returns: ordered
-    synthesis chunks. A very long punctuation-free clause falls back to hard splits.
-    """
-    if maximum_characters <= 0 or len(text) <= maximum_characters:
-        return [text]
-    clauses = [part for part in re.split(r"(?<=[。！？；.!?])", text) if part]
-    chunks: list[str] = []
-    current = ""
-    for clause in clauses:
-        if current and len(current) + len(clause) > maximum_characters:
-            chunks.append(current)
-            current = clause
-        else:
-            current += clause
-        while len(current) > maximum_characters:
-            chunks.append(current[:maximum_characters])
-            current = current[maximum_characters:]
-    if current:
-        chunks.append(current)
-    return chunks
-
-
-def concatenate_wav_chunks(chunks: list[bytes]) -> bytes:
-    """Concatenate compatible WAV responses without re-encoding.
-
-    Input: WAV byte payloads returned by MiMo. Returns: one WAV byte payload.
-    Raises ValueError if MiMo returns incompatible audio stream parameters.
-    """
-    if not chunks:
-        raise ValueError("cannot concatenate an empty list of WAV chunks")
-    output = io.BytesIO()
-    with wave.open(io.BytesIO(chunks[0]), "rb") as first:
-        params = first.getparams()
-        frames = [first.readframes(first.getnframes())]
-        format_signature = (
-            first.getnchannels(), first.getsampwidth(), first.getframerate(),
-            first.getcomptype(), first.getcompname(),
-        )
-    for chunk in chunks[1:]:
-        with wave.open(io.BytesIO(chunk), "rb") as part:
-            if (
-                part.getnchannels(), part.getsampwidth(), part.getframerate(),
-                part.getcomptype(), part.getcompname(),
-            ) != format_signature:
-                raise ValueError("MiMo returned incompatible WAV parameters between chunks")
-            frames.append(part.readframes(part.getnframes()))
-    with wave.open(output, "wb") as merged:
-        merged.setparams(params)
-        for frame_bytes in frames:
-            merged.writeframes(frame_bytes)
-    return output.getvalue()
 
 
 # ---------------------------------------------------------------------------
@@ -464,7 +236,7 @@ def synthesize_fish(
 
 def main() -> None:
     ap = argparse.ArgumentParser(
-        description="Generate voiceover audio from text (ElevenLabs / MiMo / Fish Audio TTS)",
+        description="Generate voiceover audio from text (Fish Audio / ElevenLabs TTS)",
         formatter_class=argparse.RawDescriptionHelpFormatter,
     )
     ap.add_argument("text", nargs="?", help="Text to synthesize")
@@ -474,7 +246,7 @@ def main() -> None:
 
     ap.add_argument(
         "--provider",
-        choices=["elevenlabs", "mimo", "fish"],
+        choices=["fish", "elevenlabs"],
         default="fish",
         help="TTS provider (default: fish)",
     )
@@ -495,59 +267,13 @@ def main() -> None:
     ap.add_argument("--el-style", type=float, default=0.0, dest="el_style",
                     help="ElevenLabs style exaggeration (0.0-1.0)")
 
-    # ---- MiMo options ------------------------------------------------------
-    ap.add_argument(
-        "--voice",
-        default=None,
-        help=(
-            "MiMo preset voice name for mimo-v2.5-tts: "
-            + ", ".join(MIMO_PRESET_VOICES)
-        ),
-    )
-    ap.add_argument(
-        "--mimo-model",
-        choices=list(MIMO_MODELS.keys()),
-        default="tts",
-        help=(
-            "MiMo model: tts (preset voices, default), voicedesign "
-            "(describe a voice via --style), voiceclone (clone from "
-            "--reference-audio)"
-        ),
-    )
-    ap.add_argument(
-        "--style-prefix",
-        default=None,
-        help=(
-            "Required style text prepended before --style. Use this when a "
-            "workflow has non-negotiable delivery constraints."
-        ),
-    )
-    ap.add_argument(
-        "--style",
-        default=None,
-        help=(
-            "MiMo natural-language style instruction / voice description. "
-            "For tts/voiceclone it controls delivery style; for voicedesign "
-            "it is the voice design prompt (required)."
-        ),
-    )
+    # ---- Fish Audio options ------------------------------------------------
     ap.add_argument(
         "--reference-audio",
         type=Path,
         default=None,
-        help="Path to a .mp3/.wav sample for MiMo voice cloning (<=10 MB)",
+        help="Path to a .wav/.mp3/.m4a/.opus sample for Fish Audio private voice cloning",
     )
-    ap.add_argument(
-        "--mimo-max-chars",
-        type=int,
-        default=0,
-        help=(
-            "Split long MiMo text at sentence boundaries before synthesis, then "
-            "losslessly merge WAV responses. 0 disables splitting (default)."
-        ),
-    )
-
-    # ---- Fish Audio options ------------------------------------------------
     ap.add_argument(
         "--fish-voice-id",
         default=None,
@@ -599,12 +325,6 @@ def main() -> None:
     if not text:
         sys.exit("error: text is empty")
 
-    # A workflow-owned prefix must precede user direction so callers cannot
-    # accidentally replace mandatory speech constraints with --style.
-    style_instruction = " ".join(
-        part.strip() for part in (args.style_prefix, args.style) if part and part.strip()
-    ) or None
-
     args.output.parent.mkdir(parents=True, exist_ok=True)
 
     if args.provider == "elevenlabs":
@@ -619,39 +339,6 @@ def main() -> None:
             similarity_boost=args.similarity_boost,
             style=args.el_style,
         )
-    elif args.provider == "mimo":
-        api_key = load_api_key("mimo")
-        model = MIMO_MODELS[args.mimo_model]
-        if args.mimo_model == "voicedesign" and not style_instruction:
-            ap.error("--style is required for voicedesign (it is the voice description)")
-        if args.mimo_model == "voiceclone" and not args.reference_audio:
-            ap.error("--reference-audio is required for voiceclone")
-        if args.reference_audio and not args.reference_audio.exists():
-            sys.exit(f"reference audio not found: {args.reference_audio}")
-        if args.mimo_model == "voiceclone" and args.reference_audio:
-            duration = reference_duration_seconds(args.reference_audio)
-            if not 3.0 <= duration <= 10.0:
-                ap.error(
-                    "voiceclone reference audio must be 3–10 seconds; "
-                    f"got {duration:.2f}s. Extract a clean sample before synthesis."
-                )
-        chunks = split_text_for_mimo(text, args.mimo_max_chars)
-        if len(chunks) > 1 and args.output.suffix.lower() != ".wav":
-            ap.error("--mimo-max-chars requires a .wav output so chunks can be losslessly merged")
-        print(f"[mimo:{model}] synthesizing {len(text)} chars in {len(chunks)} chunk(s) -> {args.output.name}")
-        audio_chunks = [
-            synthesize_mimo(
-                text=chunk,
-                api_key=api_key,
-                model=model,
-                voice=args.voice or MIMO_DEFAULT_VOICE,
-                style_instruction=style_instruction,
-                reference_audio=args.reference_audio,
-                audio_format="wav",
-            )
-            for chunk in chunks
-        ]
-        audio = concatenate_wav_chunks(audio_chunks) if len(audio_chunks) > 1 else audio_chunks[0]
     else:  # fish
         api_key = load_api_key("fish")
         if args.fish_voice_id and args.reference_audio:
