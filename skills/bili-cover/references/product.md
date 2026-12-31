@@ -1,94 +1,168 @@
-# Product cover
+# 商品封面规范与提示词
 
-仅 `product` 模式读取。商品图生成为一张 16:9，连续裁切见 [封面主入口](../SKILL.md)。
+仅 `product` 模式读取。流程要求、生图工具优先级与 4:3 连续裁切见 [封面主入口](../SKILL.md)。
 
-## Pre-generation design (先看参考图，再定视觉方案)
+## 一、生图前视觉方案（先看参考图，再定设计）
 
-动笔填提示词前，必须先实际查看实物参考图，并围绕**“高点击率视频封面图（缩略图一眼抓人）”**这一目标，敲定以下 4 项具体设计（严禁直接套用空泛描述）：
+填写提示词前，先实际查看实物商品参考图，围绕“高点击率视频封面（缩略图一眼抓人）”明确以下 4 项设计。
 
-1. **商品占绝对主体，按商品特点定最抓眼景别（第一铁律）**：无论采用何种构图，商品本体都必须是画面的绝对视觉中心，占据画面最大视觉权重（建议占画面主体面积约 **60%–75%**），纵向充分撑满画幅、一眼抓住观众注意力。
-   - **根据手办/商品自身特点决定取景，不搞“一刀切”**：
-     - 若手办核心亮点集中在**表情、脸部涂装、上半身服饰与手部动作**（或身形修长，拍全身会让脸部在缩略图里过小），优先采用**半身特写或腰部以上中近景**，主动裁去非核心下半段，把面部与标志性细节推大到极致；
-     - 若手办的标志性卖点在于**全身动态、坐姿/跃起姿态、腿部线条、拖尾大裙摆或华丽场景底座**（或商品本身是宽扁整体，如键盘、礼盒、整机数码），则**不要硬截下半身**，采用**三分之二身、斜角近景或饱满的全身构图**完整呈现核心造型，但同样必须推近镜头让主体撑满画幅，绝不拍小拍远。
-   - **头脸与核心卖点零裁切**：帽顶、头部、面部与最核心卖点必须完整留在画面内、不被画幅边缘切掉也不被文字遮挡。
-2. **图文紧凑咬合，拒绝“PPT 左右大留白”**：
-   - 不要把商品孤零零缩在最右侧、左侧留出一大片空洞背景。将文字块与商品主体紧凑组织在画面视觉核心区（方便后续 4:3 裁切也能完整保留图文），**鼓励文字边缘、装饰飘带与商品的非面部延伸部分（如飘逸裙摆、披风、武器、外轮廓光）形成自然的前后景呼应或轻度穿插**，让画面成为一套浑然一体的商业封面，而不是“左边贴字、右边贴图”的割裂排版。
-3. **纯净浅景深背景与动感氛围**：根据参考图的 IP 气质、商品品类与主色调，设计**干净通透、带大光圈浅景深虚化**的纯化背景与 1–2 种带轻微动态模糊/柔焦的氛围点缀（禁止只写“纯色/渐变”，也**不要在背景底部硬塞死板的地平线、地面或贴纸般清晰的杂物**，把全部锐度留给商品与文字）：
-   - 奇幻/二次元手办：如“微仰视澄澈蓝天与柔焦白云，点缀带轻微动态模糊的微风气流线与零星飘落白羽”
-   - 数码/机甲/潮玩：如“深灰蓝金属光影暗调虚化背景，搭配柔和冷色轮廓光与浅景深微光粒子”
-   - 萌系/毛绒/食品/日用：如“温暖奶油色柔焦光斑背景，搭配柔和逆光晕染”
-4. **精细设计有动感的封面艺术字（防丑、防呆板硬规则）**：**禁止使用“好看的艺术字”“炫酷字体”等空泛词，也避免生成僵直呆板的普通印刷体或笨重的实心色块按钮框**。必须在提示词中把以下 4 个维度全部写具体：
-   - **有气韵的字体风格**：匹配商品气质且强调设计感与微动感——二次元/优雅/奇幻/古风用“略带右倾与优雅收锋笔触的动感衬线艺术字 / 飘逸书法艺术体”；数码/机甲/硬核用“凌厉切角粗黑体 / 力量感斜体”；可爱/毛绒/零食/日用用“圆润饱满手绘 POP 体”。
-   - **主标题色彩、工艺与托底装饰**：明确写出主色/柔和渐变色（如“暖象牙白微渐变浅米金”）、深色立体厚描边与投影，必要时在主标题下方加入一条**流线型弧形飘带或装饰细线**增强整体设计感与视觉引导。
-   - **轻盈通透的副标题展示形式（有副标题时必写）**：优先采用**半透明深色/同色系底托 + 纤细流线型/几何花纹描边框（四角星芒或细线收口）**，避免厚重死板的实心矩形牌或游戏 UI 按钮感；副标题字号要舒展饱满，框内字体写明颜色与微发光质感。
-   - **呼应主题的小装饰**：在文字与边框交界处点缀极少量贴合 IP 调性的精致微元素（如细小四角星光、流光线条），克制不杂乱。
+### 1. 主体占比与景别选择
 
-## Composition and type
+- **绝对主体原则**：商品本体是画面的绝对视觉中心，建议占据画面主体面积约 **60%–75%**，纵向充分撑满画幅、冲击力强。
+- **按核心卖点定景别**：
+  - 亮点集中在**表情、脸部涂装、上半身服饰与手部动作**（或身形修长，拍全身会让脸部在缩略图里过小）时，优先采用**半身特写或腰部以上中近景**，主动裁去非核心下半段，放大面部与标志性细节。
+  - 标志性卖点在于**全身动态、坐姿／跃起姿态、腿部线条、拖尾大裙摆、Q版全貌或华丽场景底座**（或商品本身是宽扁整体，如键盘、礼盒、整机数码）时，采用**三分之二身、斜角近景或饱满全身近景**，完整呈现核心造型，同时推近镜头撑满画幅。
+- **零裁切底线**：帽顶、头部、面部与最核心卖点必须完整留在画幅内，不被边缘切掉，也不被文字遮挡。
 
-- Product covers must use a real product photo as the reference — never substitute anime or character illustration. Keep facial features, body proportions, main outfit structure, and key accessories; pixel-perfect replication is not required, and slight differences in folds or silhouette are acceptable.
-- **Match framing to the product's visual highlight — never crop blindly.** Choose half-body / waist-up close-ups when a figurine's main draw is its face, expression, and upper-body details (or when full height would make the face too small at thumbnail scale); choose three-quarter or tight full-body framing when the signature appeal is the full pose, sitting/leaping silhouette, leg/skirt flow, or diorama base. Either way, keep the subject large, close, and filling the 16:9 frame with no empty margins.
-- **Cohesive, tight framing.** Keep the product and title tightly integrated (roughly 60%–75% product dominance, light visual interplay between text flourishes and non-facial product edges like robe hems or wands), avoiding hollow empty voids between text and subject.
-- Model paints all type (font style, tilt/brushwork, gradient/fill, stroke, shadow, swoosh/underline flourish, light translucent subtitle frame, micro-decorations, layout) in the same call.
-- Confirmed copy only, and **keep it short**: main title **4–8 chars**, optional subtitle **4–8 chars**, both lines together **at most 14**. Short copy buys huge type size and instant readability at thumbnail scale — cut words rather than shrink the glyphs.
-- Pure, shallow-depth-of-field thematic background with motion-softened atmosphere so 100% of sharpness stays on the product and typography.
+### 2. 构图原型与适用场景
 
-## Do not
+根据参考图中主体的**视线／朝向、动作延伸方向、纵横比例与核心卖点**选择最匹配的构图原型：
 
-- Do not add/fix/replace type afterward (FFmpeg, PIL, Photoshop, Canva, …). Crop/resize of the generated pixels is allowed.
-- Do not write vague typography/background descriptions (e.g. "好看的艺术字", "干净纯色背景") — always specify concrete font style/energy, colors, stroke/shadow, translucent subtitle framing, and shallow-DOF thematic backdrop derived from the reference photo.
-- Do not rigidly crop off the lower body of every figurine regardless of pose, and do not pull the camera far back just to show empty space or an unimportant base at the expense of making the subject look small.
-- Do not leave huge hollow background gaps between the title and the product, and do not use clunky solid-block UI buttons for subtitles.
-- Do not let the title or background overpower or shrink the product; never cover the product's head, face, or signature details. Do not add empty margins around the composition.
-- Do not compose in a way that clearly changes the product's identity or version; judge product consistency by the human-eye tolerance above.
-- Do not paint 云逛、口播、混剪、资讯、宣传片、广告、配方、提示词、BGM、字幕、封面 onto the image (see [广告对外文本禁词](../../../SKILL.md#对外文本禁词硬性)). The **generation prompt may use 封面**.
-- Do not deliver a watermark, logo, extra sentence, English, or a deformed unrecognizable product.
+| 构图原型 | 适用场景 | 布局要点 |
+|---|---|---|
+| **居中 + 上方大标题**（对称海报感） | 正面或对称姿态、Q版盒蛋、坐姿、宽扁整体及需要完整呈现全貌的商品 | 主体居中撑满中下画幅；主标题单行居中置于上方（副标题放主标题紧下或底部中央），16:9 与 4:3 裁切几乎零损失 |
+| **人物在前 / 大字在后**（纵深杂志感） | 轮廓鲜明、动态张力强、希望把主体视觉冲击推到极致的人物或手办 | 主体置于最前景正中纵向撑满，超大主标题横贯中后景图层；允许呆毛、披风、裙摆、手部等非面部边缘轻度穿插遮挡大字约 15%–20%，但每字核心笔画必须清晰可读 |
+| **左字右图** | 主体身体／视线朝左、动作或配件向左舒展，或画面左侧天然留白适合承接文字 | 主体放偏右核心区，文字紧凑排在左侧，非面部延伸部分可与文字边缘轻度呼应 |
+| **左图右字** | 主体身体／视线朝右、动作或配件向右舒展，或画面右侧天然留白适合承接文字 | 主体放偏左核心区，文字紧凑排在右侧，非面部延伸部分可与文字边缘轻度呼应 |
 
-## Redo only if
+**共同排版约束**：
 
-**How to check.** Side-by-side against the product reference photo: inspect **`cover.jpg`**, then **`cover-4x3.jpg`** at the already-verified continuous crop center. Confirm the product clearly dominates the frame at a strong, clickable scale suited to its signature pose/details, matches the reference's facial features, overall proportions, main outfit/body structure, and key accessories, and that the artistic title looks cohesive, designed, and readable in both 16:9 and 4:3. Slight differences in folds or silhouette are fine.
+- **图文紧凑呼应**：文字块与商品主体组织在统一的视觉核心区内，鼓励文字边缘、装饰飘带与商品非面部延伸部位（裙摆、披风、武器、外轮廓光）形成自然前后景呼应或轻度穿插，避免彼此割裂或中间出现大片空洞。
+- **4:3 中央安全区**：16:9 裁切为 4:3 时左右各会裁去约 12.5% 宽度，因此核心文字与主体头脸、关键卖点应尽量收束在画面水平中央约 **70%–75%** 区域内（左右外侧由氛围光影、粒子或非核心背景自然延展）。对于「人物在前 / 大字在后」构图，背景巨字尤其要收紧在中央安全区内（字数较多时优先换行或缩短标题，防止 4:3 裁切丢字）。
 
-**Do not redo for.** The 4:3 is a secondary placement. Acceptable without a redo:
+### 3. 背景与氛围设计
 
-- Title glyphs slightly clipped by the 4:3 left/right edge while still readable
-- Natural light overlap between title flourishes/edges and non-facial product parts (wand, robe hem, sleeve)
-- A stroke or glow crossing the 4:3 edge
-- Minor stroke or layout imperfections when the typography still looks cohesive and designed
-- Slight fold or silhouette differences vs the reference
+依据参考图的 IP 气质、商品品类与主色调，设计**干净通透、大光圈浅景深虚化**的纯化背景，并搭配 1–2 种带轻微动态模糊或柔焦的氛围点缀；不添加死板的地平线、地面或清晰杂物，把全部锐度留给商品与文字：
 
-**Redo only when** any of these is true:
+- **奇幻／二次元手办**：微仰视澄澈蓝天与柔焦白云，点缀带轻微动态模糊的微风气流线与零星飘落白羽。
+- **数码／机甲／潮玩**：深灰蓝金属光影暗调虚化背景，搭配柔和冷色轮廓光与浅景深微光粒子。
+- **萌系／毛绒／食品／日用**：温暖奶油色柔焦光斑背景，搭配柔和逆光晕染。
 
-- No image, or canvas is not 16:9 enough for `crop_cover43.py` (script exits)
-- Product is framed too far away / too small, or fails to dominate the frame as the clear visual hero
-- Body proportions are badly wrong, or overall proportions do not match the product
-- Main outfit/product structure is wrong, or a key accessory is missing / misshapen
-- Face does not match the product
-- Head or face is cut by the canvas edge, or completely hidden
-- Typography is severely garbled, unreadable, missing, clearly a different phrase than the confirmed copy, or degrades into unstyled/low-contrast plain text that hurts thumbnail appeal
-- 4:3 crop loses the product itself or loses readable title text
+### 4. 封面艺术字设计
 
-**Retry policy.** At most 3 redos total using the active generation method (built-in image generation tool by default, or the user-specified method if no built-in tool is available), keeping the same product reference photo. No hit → pass. If no image can be generated (missing built-in tool and no user-specified method, tool/API error, refusal, or still failing after the retry limit) → immediately stop the cover flow and report the exact failure reason to the user.
+全部文字由生图模型一次绘制完成。提示词中必须写明以下 4 个具体维度，避免只写“好看的艺术字”“炫酷字体”等空泛词：
 
-## Prompt template
+- **字体风格与动感**：
+  - 二次元／优雅／奇幻／古风：略带倾斜与优雅收锋笔触的动感衬线艺术字，或飘逸书法艺术体；
+  - 数码／机甲／硬核：凌厉切角粗黑体，或力量感斜体；
+  - 可爱／毛绒／零食／日用：圆润饱满手绘 POP 体。
+- **主标题色彩、工艺与托底**：明确写出主色或柔和渐变色（如“暖象牙白微渐变浅米金”）、深色立体厚描边与投影；需要增强视觉引导时，在主标题下方加一条流线型弧形飘带或装饰细线。
+- **副标题容器（有副标题时必写）**：优先采用半透明深色或同色系底托 + 纤细流线型／几何花纹描边框（四角星芒或细线收口），字号舒展饱满并写明颜色与微发光质感，避免厚重死板的实心矩形牌或游戏 UI 按钮感。
+- **主题微装饰**：在文字与边框交界处点缀极少量贴合 IP 调性的精致微元素（如细小四角星光、流光线条），保持克制不杂乱。
 
-Fill every placeholder based on visual inspection of the physical product reference image. Deliver the filled prompt, not this blank template.
+## 二、核心要求与禁止事项
+
+### 1. 必须遵守
+
+- **参考图保真**：必须以实物商品照片为参考图，保留脸部特征、头身比例、主要服装／本体结构与关键配件；不要求像素级复刻，允许轻微衣褶或轮廓差异。
+- **文字简短醒目**：仅绘制已确认文案；**主标题 4–8 字**，**副标题可选 4–8 字**，两行合计**不超过 14 字**。宁可删字换取缩略图下的超大字号和一眼可读性，也不缩小字号硬塞长句。
+- **一次成图**：字体风格、倾斜／笔触、渐变填充、描边、投影、飘带／细线装饰、半透明副标题边框与微装饰均由生图模型在同一张图内完成。
+- **背景纯化**：浅景深主题背景搭配柔和动态氛围，使视觉锐度完全集中在商品主体与文字上。
+
+### 2. 禁止事项
+
+- 禁止事后叠加、修改或替换文字（FFmpeg、PIL、Photoshop、Canva 等）；仅允许对生成像素做裁切或等比缩放。
+- 禁止使用空泛的字体或背景描述（如“好看的艺术字”“干净纯色背景”），必须落实到具体字形、配色、描边、底托与浅景深场景。
+- 禁止不看商品特点一刀切裁掉下半身，也禁止为了拍进不重要的底座或背景而拉远镜头、把主体拍小拍远。
+- 禁止在主体与文字之间留下大片空洞背景，也禁止使用笨重死板的实心色块 UI 按钮作为副标题底框。
+- 禁止标题或背景压制、缩小主体，禁止遮挡头脸或核心细节，禁止在画幅四周留空边。
+- 禁止改变商品的身份、款式或版本。
+- 禁止在**画面文字**中绘制制作禁词（`云逛、口播、混剪、资讯、宣传片、广告、配方、提示词、BGM、字幕、封面`，见主技能 [对外文本禁词](../../../SKILL.md#对外文本禁词硬性)）；发给生图模型的**提示词文本**中允许使用“封面”等用语。
+- 禁止交付带水印、Logo、多余句子、英文或主体严重畸形不可辨认的成品。
+
+## 三、验收与重做规则
+
+### 1. 验收方式
+
+将成品与实物商品参考图并排对照：先检查 **`cover.jpg`**（16:9），再检查按审阅连续中心点裁出的 **`cover-4x3.jpg`**（4:3）。重点确认：
+
+- 商品主体占绝对主导，景别匹配核心卖点且缩略图下足够抓眼；
+- 脸部特征、整体比例、主要服装／本体结构及关键配件与参考图一致；
+- 艺术字整体协调有设计感，在 16:9 与 4:3 下均可读。
+
+### 2. 无需重做的情况
+
+4:3 属于次级展示位，以下轻微情况均视为合格、无需重做：
+
+- 标题边缘文字在 4:3 左／右边缘略有裁切，但仍清晰可读；
+- 标题装饰飘带或边缘与商品非面部延伸部位（魔杖、裙摆、衣袖、呆毛）存在自然轻度叠压；
+- 描边或光晕跨过 4:3 裁切边缘；
+- 排版存在细微笔触不完美，但整体依然协调、具设计感；
+- 与参考图相比存在轻微衣褶或轮廓差异。
+
+### 3. 必须重做的情况
+
+仅在出现以下任意明显问题时触发重做：
+
+- 未生成图片，或画布比例不符合 16:9（导致 `crop_cover43.py` 退出报错）；
+- 商品主体拍得过远／过小，未成为明确的视觉主角；
+- 身体比例严重错误，或整体比例与参考商品明显不符；
+- 主要服装／本体结构错误，或关键配件缺失、变形；
+- 脸部与参考商品明显不一致；
+- 头部或面部被画幅边缘裁切，或被文字完全遮挡；
+- 文字严重乱码、不可读、缺失、与确认文案明显不符，或退化为无设计感／低对比度的普通白字并损害点击率；
+- 4:3 裁切丢失商品主体本身，或丢失主要可读标题文字。
+
+### 4. 重试上限与失败处理
+
+- 使用当前选定的生图方式（默认内置生图工具；无内置工具时为用户指定方式），**最多重做 3 次**，每次必须继续传入同一组实物商品参考图。
+- 达上限后无命中则停止继续重试；若出现无可用工具且未指定方式、工具／接口报错、策略拒绝，或达重试上限仍不合格，立即停止封面与后续交付流程，并向用户报告具体失败原因。
+
+## 四、提示词模板
+
+根据实物参考图的实际观察逐项填写占位符；最终交付时须附**实际填好的完整提示词**，而非本空白模板。
 
 ```text
 高点击率视频网站商品封面设计，16:9宽屏构图（1920×1080，不要生成 4:3、方形或竖图）。
 
-主体与构图：严格基于提供的实物商品参考图，将<商品名称与核心形态>作为画面的绝对视觉主体，放置在<画面偏右 / 偏左核心区>，占据画面主要视觉面积（约 65%–75%），纵向充分撑满画幅、冲击力极强。根据该商品最突出的视觉卖点，采用<最能放大魅力的景别与机位，如：侧重脸部与上半身细节时用微仰视半身/腰部以上中近景特写；侧重整体跃起/坐姿动态、大裙摆或场景底座时用三分之二身或饱满全身近景>，完整保留参考图的脸部特征、头身比例、主要造型/服装结构与关键配件（衣褶与动态感可自然适配，不要更换款式或增减关键配件）；帽顶/头部、面部与核心卖点完整留在画面内不被裁切或遮挡，表面呈现精致商业摄影级的<对应材质质感，如PVC漆面高光、柔润肤色与立体阴影 / 金属拉丝冷光>，主体轮廓与镜头前伸部位富有空间纵深感。
+主体与构图：严格基于提供的实物商品参考图，将<商品名称与核心形态>作为画面的绝对视觉主体，选用<构图原型：居中对称 / 人物在前大字在后纵深杂志感 / 左字右图 / 左图右图>，将主体放置在<对应核心区：正中央偏下 / 最前景正中央 / 偏右核心区 / 偏左核心区>，占据画面主要视觉面积（约 65%–75%），纵向充分撑满画幅、冲击力极强。根据该商品最突出的视觉卖点，采用<景别与机位：如半身中近景特写 / 三分之二身或饱满全身近景>，完整保留参考图的脸部特征、头身比例、主要造型/服装结构与关键配件（衣褶与动态感可自然适配，不要更换款式或增减关键配件）；帽顶/头部、面部与核心卖点完整留在画面内不被裁切或遮挡，表面呈现精致商业摄影级的<对应材质质感：如 PVC 漆面高光、柔润肤色与立体阴影 / 金属拉丝冷光>，主体轮廓与镜头前伸部位富有空间纵深感。
 
-背景与氛围：采用大光圈浅景深虚化的纯净<根据参考图配色与气质定制的具体场景，如微仰视澄澈蓝天与柔焦白云 / 深邃冷调金属光影虚化>，不要出现死板的地平线或杂乱地面；点缀少量带轻微动态模糊的<呼应主题的氛围元素，如微风气流丝带与零星飘落白羽 / 柔焦光斑>，把全部锐度集中在商品主体与文字上。
+背景与氛围：采用大光圈浅景深虚化的纯净<根据参考图配色与气质定制的具体场景，如微仰视澄澈蓝天与柔焦白云 / 深邃冷调金属光影虚化>，不出现死板的地平线或杂乱地面；点缀少量带轻微动态模糊的<呼应主题的氛围元素：如微风气流丝带与零星飘落白羽 / 柔焦光斑>，把全部锐度集中在商品主体与文字上。彻底清除参考图中的品牌角标/Logo、版权字样及底栏文字。
 
-封面文字与艺术字排版：在<画面偏左 / 偏右区域>紧凑排布极具商业设计感的中文艺术字（与商品主体紧密呼应，不要留出大片空洞背景；文字边缘可与商品非面部延伸部位自然形成轻度前后景穿插，绝不遮挡头部与面部；仅出现以下文字，逐字准确，由模型一次绘制完成，严禁额外文字或英文）：
-- 主标题：“<主标题，4–8字>”，采用<带设计感与轻微动感/笔触收锋的具体字体，如略带右倾与飘逸笔锋的优雅衬线艺术字 / 凌厉切角粗黑体>，填充<具体主色或柔和渐变，如暖象牙白微渐变浅米金>，搭配<深色立体厚描边与柔和投影>，下方配一条<呼应气质的优雅弧形飘带或装饰细线>托底，字号硕大饱满、缩略图下锐利醒目；
-- 副标题（可选，无则删去本行）：紧贴主标题下方，采用<轻盈通透的展示容器，如半透明深蓝底托配纤细银白流线型花纹边框与四角星芒收口，避免笨重实心按钮感>，框内写有舒展大号的<具体字色与微发光质感，如亮银白至冰蓝微发光字体>“<副标题，4–8字>”。
+封面文字与艺术字排版：在<文字布局位置：正上方居中（副标题放主标题紧下或底部中央） / 人物背后的中后景图层（与前景主体轻度穿插，核心笔画清晰可读） / 偏左区域 / 偏右区域>紧凑排布极具商业设计感的中文艺术字。核心文字收束在画面水平中央约 70%–75% 的 4:3 安全区内（左右外侧由氛围光影自然延展），与商品主体紧密呼应不留大片空洞；文字边缘可与商品非面部延伸部位自然形成轻度前后景穿插，绝不遮挡头部与面部。仅出现以下文字，逐字准确，由模型一次绘制完成，严禁额外文字或英文：
+- 主标题：“<主标题，4–8字>”，采用<具体字体风格与动感：如略带右倾与飘逸收锋的优雅衬线艺术字 / 现代时尚杂志衬线粗黑体 / 凌厉切角粗黑体 / 圆润饱满手绘 POP 体>，填充<主色或柔和渐变色：如暖象牙白微渐变浅米金>，搭配<深色立体厚描边与柔和投影>，下方配一条<呼应气质的弧形飘带或装饰细线，可选>，字号硕大饱满、缩略图下锐利醒目；
+- 副标题（可选，无则删去本行）：<位置，如紧贴主标题下方或画面底部中央>，采用<轻盈通透的展示容器：如半透明深蓝底托配纤细银白流线型花纹边框与四角星芒收口，避免笨重实心按钮感>，框内写有舒展大号的<字色与微发光质感：如亮白微发光字体>“<副标题，4–8字>”。
 
 整体风格：高对比度商业产品封面摄影质感，色彩明快通透、面部与材质细腻锐利，画面饱满无四周空边；无水印、无 Logo、无英文、无乱码、无多余句子、无畸形主体。
 ```
 
-### Filled example (带实物参考图时的填写示范)
+## 五、填写示范（按构图原型）
 
-> 注意：正常流程会同时传入商品实物参考图，重点把笔墨放在**按角色特点定最抓眼景别（本例亮点在面部与迎风上半身，故选用半身中近景特写）、图文紧凑呼应、浅景深纯化背景与动感艺术字设计**上：
+以下示范分别对应不同商品形态与构图原型，使用时结合当前参考图选择最匹配的一种：
+
+### 示范 A：居中 + 上方大标题（正面／Q版盒蛋，双比例最稳）
+
+```text
+高点击率视频网站商品封面设计，16:9宽屏构图（1920×1080）。
+
+主体与构图：严格基于提供的实物商品参考图，将图中的《原神》芙宁娜 Q版手办作为画面的绝对视觉主体，采用居中对称构图放置在画面正中央偏下方核心区，占据画面视觉面积约 65%，双脚踩在带柔焦倒影的水面上，左右各有一颗原图同款的蓝紫色半透明水泡点缀呼应。采用正面略微仰视的完整饱满近景构图，完整保留白发挑染浅蓝卷发、夸张弯曲白色呆毛、蓝白相间带金冠饰与蓝蝴蝶结礼帽、蓝瞳开心张嘴笑豆豆眼、深蓝燕尾服小西装与金色水滴胸针、黑色条纹短袜及欢快抬腿伸手姿态；帽顶、呆毛、头脸与四肢完整无裁切，呈现细腻 PVC/ABS 哑光与高光质感。
+
+背景与氛围：采用大光圈浅景深虚化的纯净枫丹湛蓝水舞台光影背景，柔和斜射的蔚蓝聚光灯束倾泻而下，水面泛起柔和浅蓝波纹与倒影，四周点缀少量柔焦晶莹水泡与微光光斑；彻底清除原图左上角品牌 Logo、右下角英文版权字样及底部白条文字，满画幅无空边。
+
+封面文字与艺术字排版：采用“上方居中大标题 + 底部轻盈副标题”对称海报布局，核心文字收束在画面水平中央约 70%–75% 安全区内（仅出现以下文字，逐字准确，由模型一次绘制完成）：
+- 主标题：“枫丹全员集结”，单行硕大居中横排在礼帽正上方，采用略带古典弧度与飘逸收锋的动感衬线艺术字，暖象牙白微渐变浅米金填充，配深海蓝立体厚描边与柔和投影，下方带一条对称舒展的细长金色弧形流线飘带（与帽冠轻巧呼应，不遮挡帽子与呆毛）；
+- 副标题：居中轻盈排布在画面底部中央水面处，采用半透明深海蓝底托配纤细银白流线型几何边框与四角星芒收口，框内写有清晰亮白微发光字体“Q版盒蛋手办”。
+
+整体风格：高对比度商业模玩封面摄影质感，色彩明快通透、高画质、画面饱满无四周空边；无水印、无 Logo、无英文、无乱码、无多余句子、无畸形主体。
+```
+
+### 示范 B：人物在前 / 大字在后（纵深杂志感，视觉冲击强）
+
+```text
+高点击率视频网站商品封面设计，16:9宽屏构图（1920×1080）。
+
+主体与构图：严格基于提供的实物商品参考图，将图中的《原神》芙宁娜 Q版手办推近到最前景正中央，作为画面的绝对视觉主体（纵向撑满画幅约 80%–85%，帽顶接近画幅上缘略留呼吸空间），与后方巨型背景字拉开清晰空间纵深感与柔和环境投影。完整保留参考图的白发挑染浅蓝卷发、白色呆毛、蓝白金冠礼帽、开心张嘴笑豆豆眼、深蓝燕尾服与金色水滴胸针、条纹短袜及抬腿伸手姿态，人物边缘带明亮柔和的背光轮廓光以干净剥离背景。
+
+背景与氛围：采用大光圈浅景深虚化的深邃蔚蓝至冰蓝渐变舞台背景，斜向聚光灯束与微弱水波纹铺满背景；彻底清除原图 Logo、版权英文及底部白条文字，满画幅无空边。
+
+封面文字与艺术字排版：采用杂志封面式“人物在前、巨字在后”叠层排版，后景大字严格收束在画面水平中央约 70%–75% 的 4:3 安全区内（左右留出干净的氛围背景延展，避免 4:3 裁切切字；仅出现以下文字，逐字准确，由模型一次绘制完成）：
+- 主标题：“枫丹全员集结”，两行紧凑居中叠排在人物背后的中后景图层（第一行“枫丹”硕大张开，第二行“全员集结”紧凑收拢不贴近左右边缘），采用现代时尚杂志衬线粗黑体，暖象牙白微渐变浅香槟金填充，带纤细深海蓝立体描边与微弱背光；允许前景人物呆毛、帽沿、发梢轻度遮挡内侧边缘约 15% 的非核心笔画，确保六字全部清晰可读；
+- 副标题：置于最前景画面底部正中央，采用半透明深海蓝长条底托配纤细银白流线型边框与四角星芒收口，框内写有清晰锐利的亮白微发光字体“Q版盒蛋手办”。
+
+整体风格：高端时尚动漫杂志封面与商业模玩大片质感，前实后虚、层次分明、画面饱满无四周空边；无水印、无 Logo、无英文、无乱码、无多余句子、无畸形主体。
+```
+
+### 示范 C：左字右图（半身中近景，迎风动态向左侧展开）
 
 ```text
 高点击率视频网站商品封面设计，16:9宽屏构图（1920×1080）。
@@ -97,13 +171,13 @@ Fill every placeholder based on visual inspection of the physical product refere
 
 背景与氛围：采用大光圈浅景深虚化的微仰视澄澈蓝天与蓬松柔焦白云，不出现海平线或地面；画面点缀少量带轻微动态模糊的微风气流丝带与零星飘落白羽，烘托迎风起飞的轻盈空气感，全部视觉锐度聚焦在手办主体与文字上。
 
-封面文字与艺术字排版：在画面偏左区域紧凑排布极具商业设计感的中文艺术字（与人物紧密呼应，不留大片空洞留白；文字末尾与裙摆、魔杖自然形成轻度前后景呼应，绝不遮挡人物头脸；仅出现以下文字，逐字准确，由模型一次绘制完成）：
+封面文字与艺术字排版：在画面偏左区域紧凑排布极具商业设计感的中文艺术字（与人物紧密呼应，核心图文尽量收束在水平中央 70%–75% 安全区内；文字末尾与裙摆、魔杖自然形成轻度前后景呼应，绝不遮挡人物头脸；仅出现以下文字，逐字准确，由模型一次绘制完成）：
 - 主标题：“灰之魔女”，采用略带右倾、笔画富有飘逸收锋与优雅气韵的动感衬线艺术字，暖象牙白微渐变浅米金填充，配深海蓝色立体厚描边与柔和投影，下方带一条优雅舒展的金色弧形流线飘带托底，字号硕大醒目；
 - 副标题：紧贴主标题下方，采用轻盈通透的半透明深蓝底托配纤细银白流线型花纹边框与四角星芒收口，框内写有舒展大号的亮白微发光字体“伊蕾娜手办”。
 
 整体风格：高对比度商业模玩封面摄影质感，色彩明快通透、高画质、画面饱满无四周空边；无水印、无 Logo、无英文、无乱码、无多余句子、无畸形主体。
 ```
 
-## Delivery
+## 六、交付内容
 
-Besides the two covers, deliver the filled prompt that was actually used — not this blank template.
+除 `<edit>/cover.jpg` 与 `<edit>/cover-4x3.jpg` 外，必须一并交付**实际使用的完整提示词**，不得只返回空白模板。

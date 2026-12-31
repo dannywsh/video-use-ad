@@ -1,15 +1,23 @@
-# Official poster cover
+# 官方海报封面规范
 
-仅 `poster` 模式读取。视频、配音和投稿继续由父 skill 负责；两种比例的交付和连续裁切见 [封面主入口](../SKILL.md)。
+仅 `poster` 模式读取。视频剪辑、配音与投稿由父技能 `video-use` 负责；双比例输出与连续裁切方法见 [封面主入口](../SKILL.md)。
 
-## Preparation
+## 一、素材使用原则
 
-For exhibitions, events and other 漫展 material, do **not** call image generation. Use the supplied official promotional poster as `<edit>/cover.jpg`; only perform deterministic resize/crop if its source dimensions require a 16:9 delivery file. Preserve the poster's original artwork and text. Never stretch the artwork.
+- 适用于漫展、游戏展、展览、音乐会等官方活动素材，**不调用生图工具**。
+- 直接使用供应的官方宣传图作为 `<edit>/cover.jpg`。
+- 仅在原图尺寸不满足 16:9 交付要求时，进行确定性的等比缩放或裁切；**严禁拉伸变形**，完整保留原有画面构图。
 
-官方海报原有的文字、Logo、英文、票价及制作禁词保留。商品生图的艺术字、4–8 字标题、总字数上限、“无 Logo／英文／禁词”等要求不适用于官方原图；不新画艺术字，不重绘，不伪造生图提示词。
+## 二、文字与内容豁免
 
-## Inspection and delivery
+- 完整保留官方海报原有的文字、Logo、英文、票价以及原图中已存在的制作禁词。
+- 商品模式中的艺术字绘制、主标题 4–8 字、总字数上限、以及“无 Logo／英文／禁词”等限制**不适用于官方原图**。
+- 不新画艺术字、不重绘画面、不伪造生图提示词。
+- 注意：本豁免仅限官方海报原图本身；新撰写的视频文案、烧录字幕、投稿标题及简介仍须严格执行父技能的价格与禁词约束。
 
-检查实际的 16:9 画面，按官方主视觉和重要可读文字选择连续 `crop_center_x`，再用同一裁切脚本生成 4:3；不得为 4:3 调用生图。检查输出比例、主视觉与文字的实际保留情况。不能因缺少生成艺术字而重做官方图，也不套用商品头脸或商品保真度检查。
+## 三、检查与交付
 
-交付 `<edit>/cover.jpg` 与 `<edit>/cover-4x3.jpg`，注明“使用官方宣传图，未调用生图”。新写的视频文案、字幕、投稿标题及简介仍执行父 skill 的原有价格与禁词约束，封面原图例外不扩展到这些文本。
+1. 实际查看 16:9 的 `<edit>/cover.jpg`，按官方主视觉与重要可读文字选定连续水平裁切中心 `crop_center_x`。
+2. 调用同一个 `crop_cover43.py` 脚本生成 `<edit>/cover-4x3.jpg`，禁止为 4:3 调用生图。
+3. 检查输出比例，确认主视觉与重要可读文字均得到有效保留。不因缺少生成艺术字而重做官方图，也不套用商品模式的头脸或商品保真度验收标准。
+4. 交付 `<edit>/cover.jpg` 与 `<edit>/cover-4x3.jpg`，并注明：`使用官方宣传图，未调用生图`。

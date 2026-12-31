@@ -1,60 +1,81 @@
 ---
 name: bili-cover
 description: >
-  Create Bilibili covers from a product reference image or a supplied official convention poster.
-  Deliver one 16:9 cover and crop its 4:3 companion using an inspected continuous crop center.
-  Defaults to the built-in image generation tool; falls back to a user-specified generation method when no built-in tool is available, or stops and reports the exact failure reason.
-  Official posters skip image generation.
-  Triggers: B站封面, 封面图, cover image, bili-cover.
+  基于实物商品参考图或官方漫展宣传海报制作 B站双比例封面。
+  交付一张 16:9 主封面，并经审阅后通过连续水平裁切中心生成对应的 4:3 伴生封面。
+  商品模式默认调用内置生图工具，无内置工具时使用用户指定方式，无法生成则立即停止并报告原因；官方海报模式跳过生图。
+  触发词：B站封面, 封面图, cover image, bili-cover。
 ---
 
-# Bili Cover
+# B站封面制作（bili-cover）
 
-Only the cover stills. Video, TTS and upload stay in the parent skill.
+本子技能仅负责制作封面静图；视频剪辑、配音与投稿均由父技能 `video-use` 负责。
 
-`<skill_root>` 是父 `video-use` 根目录的绝对路径；`<edit>` 是父 skill 已解析的 `<videos_dir>/edit`。从本文件定位父根目录：向上两层，那里包含主 `SKILL.md` 和 `helpers/`。脚本路径从该根目录解析，不从参考文件目录或当前工作目录推导。执行会话继承父入口的 `TMPDIR`、`TMP`、`TEMP`，所有输出位于 `<edit>`。
+## 一、路径与环境约定
 
-## Modes
+- `<skill_root>` 为父技能 `video-use` 根目录的绝对路径，可从本文件向上两层定位（该目录包含主 `SKILL.md` 与 `helpers/`）。
+- `<edit>` 为父技能已解析的 `<videos_dir>/edit`。
+- 所有辅助脚本从 `<skill_root>` 解析，不从参考文件目录或当前工作目录推导。
+- 执行会话继承父入口的 `TMPDIR`、`TMP`、`TEMP`，全部输出文件均写入 `<edit>/`，禁止写入技能仓库或桌面。
 
-沿用父 skill 已确认的模式、素材和文字，不重新分类。单独调用时，根据用户目标及实际参考图选择模式；信息不足时确认所需素材。
+## 二、模式选择
 
-- **product**：读取 [商品封面要求与提示词](references/product.md)。默认使用内置生图工具（若当前环境无内置生图工具，则使用用户指定的生图方式），结合实物参考图与填好的提示词生成 **一张** 16:9（保存至 `<edit>/cover.jpg`），再从它裁出 4:3。按正常浏览和缩略图的人眼观感验收，轻微脸部、比例及服装细节差异允许；首张合格就采用。若无法生成图片（无内置生图工具且用户未指定生图方式、调用报错／被拒绝、缺少必要配置，或重试达上限仍不合格），立即停止流程并告知用户具体原因。
-- **poster**：读取 [官方海报要求](references/poster.md)。使用供应的官方宣传图，不调用生图。仅为交付比例进行确定性的缩放／裁切，保留原有画面和文字。
+沿用父技能已确认的模式、素材与文案，不重新分类；单独调用时，根据用户目标与实际参考图选择模式，信息不足时先向用户确认。
 
-## Shared output and crop
+### 1. 商品模式（`product`）
 
-Write `<edit>/cover.jpg` (16:9) and `<edit>/cover-4x3.jpg` (4:3 crop of that file). Never write into the skill repository or the Desktop. biliup still uses `--cover` + `--cover43`.
+- 详细规范见 [商品封面规范与提示词](references/product.md)。
+- 结合实物商品参考图与填好的完整提示词，生成 **1 张** 16:9 封面保存至 `<edit>/cover.jpg`，再从该图裁出 `<edit>/cover-4x3.jpg`。
+- 按正常浏览与缩略图观感验收，允许轻微的脸部、比例及服装细节差异，首张合格即采用。
+- 若无法生成图片（缺少可用生图方式、调用报错或被拒绝、缺少必要配置，或重试达上限仍不合格），立即停止封面与后续交付／投稿流程，并向用户明确报告具体原因。
 
-Do not generate a second 4:3 image or an img2img restyle to match.
+### 2. 官方海报模式（`poster`）
 
-- After a usable 16:9 `cover.jpg`, have the LLM inspect the finished composition and output one normalized horizontal crop center (`crop_center_x` in `[0,1]`). In product mode, preserve the product head/face and the most important readable title area; in poster mode, preserve the official main visual and important readable text; choose a continuous center rather than a fixed preset. The 4:3 aspect ratio determines the crop width, so one center point is the only crop parameter.
+- 详细规范见 [官方海报封面规范](references/poster.md)。
+- 直接使用供应的官方宣传图，不调用生图工具。
+- 仅在交付比例需要时进行确定性的等比缩放或裁切，完整保留原有画面与文字。
+
+## 三、输出与 4:3 裁切规则
+
+- 固定输出 `<edit>/cover.jpg`（16:9）与 `<edit>/cover-4x3.jpg`（从同一张 16:9 裁出的 4:3），`biliup` 投稿对应使用 `--cover` 与 `--cover43`。
+- 禁止为 4:3 单独生成第二张图片，也禁止做图生图重绘来匹配比例。
+- **裁切流程**：
+  1. 在获得合格的 16:9 `cover.jpg` 后，先实际查看成品构图。
+  2. 给出一个归一化的连续水平裁切中心点 `crop_center_x`（范围 `[0, 1]`，0 为最左、1 为最右）：
+     - 商品模式：优先保住商品头脸及最重要的可读标题区域；
+     - 官方海报模式：优先保住官方主视觉及重要可读文字。
+  3. 4:3 裁切宽度由目标比例唯一决定，因此只需提供这一个连续中心点参数（不使用固定预设值）。
 
 ```bash
 python "<skill_root>/skills/bili-cover/scripts/crop_cover43.py" \
   --input "<edit>/cover.jpg" \
   --output "<edit>/cover-4x3.jpg" \
-  --crop-center-x 0.60
+  --crop-center-x <审阅后确定的连续值>
 ```
 
-`--crop-center-x` is required. The LLM must provide the value after inspecting the actual cover; do not substitute a fixed preset.
+## 四、商品参考图与生图工具优先级
 
-## Product references and generation
+仅 `product` 模式适用本节；`poster` 模式跳过本节及生图调用。
 
-仅 `product` 模式调用生图；`poster` 模式跳过本节及生图调用。
+### 1. 参考图要求
 
-- **实物商品必须用实物商品图作为生图参考图**：优先选素材目录中的商品主图或清晰实拍图；重做时继续传入同一组实物参考图。动画截图、角色插画不能代替商品实物图，也不能因生图拒绝或失败就改用动画图、原图直接拼字或本地脚本合成冒充商品封面。
-- **生图工具选择优先级（默认内置工具 → 用户指定方式）**：
-  1. **默认使用内置生图工具**：优先调用当前运行环境内置的图像生成工具（如 `image_gen` / `generate_image` 等原生生图工具），传入填好的完整提示词与实物商品参考图，锁定 16:9 横屏比例，将生成结果保存为 `<edit>/cover.jpg`。
-  2. **无内置工具时使用用户指定方式**：仅当当前环境没有可用的内置生图工具（或用户在提示词中明确指定了特定生图工具／脚本／服务）时，才按用户指定的生图方式执行，同样必须传入同一组实物商品参考图并锁定 16:9 输出。
-  3. **无法生成图片时立即停止并报告具体原因**：若当前环境既没有内置生图工具、用户也未指定可用的生图方式，或所选生图方式因接口报错、策略拒绝、缺少凭证／参数、不支持参考图输入而失败，或按验收规则重试达到上限（最多 3 次重做）仍无法生成合格的 16:9 封面，必须**立即停止封面与后续交付／投稿流程**，并向用户明确说明具体失败原因（例如：当前环境无内置生图工具且未提供生图方式、具体接口错误或拒绝原因、哪项验收未通过）。严禁静默跳过封面、用 PIL/FFmpeg 手工贴字或拿未生图的商品原图／动画截图充当商品封面。
-- 商品结果只因 [商品验收规则](references/product.md#redo-only-if) 中的明显问题判失败；轻微差异或怀疑被重绘不触发重做。首张合格即结束生成，审阅画面后按选定的连续中心点裁出 `<edit>/cover-4x3.jpg`。
+- 实物商品必须使用实物商品图作为生图参考图，优先选用素材目录中的商品主图或清晰实拍图；重做时继续传入同一组实物参考图。
+- 不得以动画截图或角色插画代替实物参考图，也不得在生图失败时改用原图拼字或本地脚本合成来冒充商品封面。
 
-## Delivery
+### 2. 生图工具优先级
 
-`B站封面：<edit>/cover.jpg`
+1. **内置生图工具（默认）**：优先调用运行环境内置的图像生成工具（如 `image_gen` / `generate_image` 等原生生图工具），传入填好的完整提示词与实物商品参考图，锁定 16:9 横屏比例，结果保存为 `<edit>/cover.jpg`。
+2. **用户指定方式（无内置工具时）**：仅当当前环境无可用内置生图工具，或用户在提示词中明确指定了其他生图工具／脚本／服务时，才按用户指定方式执行，同样必须传入同一组实物参考图并锁定 16:9 输出。
+3. **失败立即停止**：若既无内置工具又无用户指定方式，或所选方式出现接口报错、策略拒绝、缺少凭证／参数、不支持参考图输入，或达重试上限（最多 3 次重做）仍不合格，必须立即停止并向用户说明具体失败原因（无可用方式、具体错误／拒绝原因或未通过的验收项）。严禁静默跳过封面、用 PIL/FFmpeg 手工贴字或拿未生图的商品原图／动画截图充当商品封面。
 
-`B站封面4:3：<edit>/cover-4x3.jpg`
+### 3. 验收衔接
 
-商品模式：`封面提示词：<实际使用的完整提示词>`
+- 商品成图仅因 [验收与重做规则](references/product.md#三验收与重做规则) 中的明显问题判失败；轻微差异或怀疑被重绘不触发重做。
+- 首张合格即结束生成，审阅构图后按选定的连续中心点裁出 `<edit>/cover-4x3.jpg`。
 
-官方海报模式：`使用官方宣传图，未调用生图`
+## 五、交付格式
+
+- `B站封面：<edit>/cover.jpg`
+- `B站封面4:3：<edit>/cover-4x3.jpg`
+- 商品模式附加：`封面提示词：<实际使用的完整提示词>`
+- 官方海报模式附加：`使用官方宣传图，未调用生图`
