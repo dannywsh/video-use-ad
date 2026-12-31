@@ -20,4 +20,6 @@
 
 商品本体图为主，依 [图片素材规范](../SKILL.md#图片素材规范) 和 [视频素材规范](../SKILL.md#视频素材规范) 决定镜头。完整商品视频镜头执行主入口的主体完整性阻塞检查；明确的细节镜头按原有 `pan-right` 条件处理。
 
+静图运镜统一通过 `stable_motion.py` 执行。遇到 `h264_videotoolbox` 报错（如 macOS 沙盒／无头会话退出码 187）时，优先依赖 `--encoder auto` 自动回退或显式传 `--encoder libx264`，**禁止绕过 `stable_motion.py` 在 1×（如 1920×1080）底图上直接用 FFmpeg `zoompan` 做慢推拉**（输出端超采样不能修复输入端整数像素截断抖动）。确需兜底渲染时，仅允许使用 Python 浮点重采样管道（Pillow `im.resize(..., box=(x0, y0, x1, y1))` 或 OpenCV `cv2.warpAffine` 喂给 `ffmpeg -f rawvideo`），或在 `zoompan` 之前先将输入底图放大至 3×–4×（如 `5760×3240`）再以 `scale=1920:1080:flags=lanczos` 输出。
+
 向 [封面子 skill](../skills/bili-cover/SKILL.md) 传递 `product` 模式、真实参考图及已确认文字；读取其商品封面参考文件。视频全景的完整性要求与封面主动选择半身／近景的取景要求各自保留原有适用范围。

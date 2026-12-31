@@ -5,8 +5,8 @@ from __future__ import annotations
 import argparse
 import json
 import math
-import platform
 import subprocess
+import sys
 import tempfile
 import uuid
 from dataclasses import asdict, dataclass
@@ -17,10 +17,21 @@ from PIL import Image, ImageOps
 
 # 非 macOS 以固定 2× 画布渲染后再下采样，消除慢推镜中的整数像素台阶。
 DEFAULT_SUPERSAMPLE = 2
-# macOS 使用 VideoToolbox 硬编码时，以 1.5× 画布平衡慢推镜稳定性与渲染速度。
+# VideoToolbox 硬编码可用时，以 1.5× 画布平衡慢推镜稳定性与渲染速度。
 MACOS_SUPERSAMPLE = 1.5
 # VideoToolbox 不支持 libx264 的 CRF 质量控制，改用适合 1080p30 静图运动的目标码率。
 MACOS_VIDEO_BITRATE = "16M"
+# 显式编码器选项：auto 先跑 1 帧空测探测 VideoToolbox，不可用时自动回退 libx264。
+ENCODER_CHOICES = ("auto", "libx264", "h264_videotoolbox")
+# libx264 显式调用默认质量与预设（保持原有默认值兼容）。
+DEFAULT_X264_CRF = 17
+DEFAULT_X264_PRESET = "medium"
+# auto 模式探测 h264_videotoolbox 失败时的回退参数。
+FALLBACK_X264_CRF = 18
+FALLBACK_X264_PRESET = "fast"
+# 1 帧空测参数：避免无头/沙盒 macOS 下直接进入正式渲染后才报 187。
+ENCODER_PROBE_INPUT = "color=black:s=64x64:d=0.1"
+ENCODER_PROBE_TIMEOUT_S = 10
 # 统一输出 Rec.709 色彩空间元数据，避免广色域商品图与插入的 OP/ED 拼接时偏色。
 BT709_COLOR_ARGS = ("-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709")
 # 只在内容明显超出一屏时才滚动；较短长图改为整图缓慢推近展示。
@@ -49,38 +60,103 @@ MIN_PAN_TRAVEL_VIEWPORTS = 0.15
 
 @dataclass(frozen=True)
 class RenderProfile:
-    """Describe the platform-specific render scale and FFmpeg encoder arguments."""
+    """Describe the render supersample scale and FFmpeg encoder configuration."""
 
     supersample: float
     encoder_args: tuple[str, ...]
+    encoder: str = ""
+    preset: str = DEFAULT_X264_PRESET
+    default_crf: int = DEFAULT_X264_CRF
+    fallback_from: str | None = None
 
 
-def render_profile(system_name: str | None = None) -> RenderProfile:
-    """Choose the motion render profile for an operating system.
+def probe_encoder(encoder: str) -> bool:
+    """Run a 1-frame FFmpeg null encode to test whether a video encoder works.
 
-    Input: optional platform.system() value for deterministic tests. Returns: scale factor and
-    encoder arguments; macOS uses VideoToolbox, other systems retain the x264 CRF workflow.
+    Input: FFmpeg video encoder name (e.g. 'h264_videotoolbox' or 'libx264').
+    Returns: True if the 1-frame black-frame encode exits with code 0, False otherwise.
     """
-    if (system_name or platform.system()) == "Darwin":
+    try:
+        result = subprocess.run(
+            [
+                "ffmpeg", "-hide_banner", "-v", "error",
+                "-f", "lavfi", "-i", ENCODER_PROBE_INPUT,
+                "-frames:v", "1", "-c:v", encoder, "-pix_fmt", "yuv420p",
+                "-f", "null", "-",
+            ],
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
+            timeout=ENCODER_PROBE_TIMEOUT_S,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def render_profile(system_name: str | None = None, *, encoder: str = "auto") -> RenderProfile:
+    """Choose the motion render profile based on explicit encoder mode and live probing.
+
+    Input: optional legacy `system_name` (ignored; kept only for signature compatibility) and
+    `encoder` ('auto', 'libx264', or 'h264_videotoolbox').
+    Returns: RenderProfile with supersample factor and encoder settings. In 'auto' mode, probes
+    `h264_videotoolbox` with a 1-frame encode and falls back to `libx264` (-preset fast -crf 18)
+    when unavailable.
+    """
+    del system_name
+    if encoder not in ENCODER_CHOICES:
+        raise ValueError(f"encoder must be one of {ENCODER_CHOICES}, got {encoder!r}")
+    if encoder == "h264_videotoolbox":
         return RenderProfile(
             supersample=MACOS_SUPERSAMPLE,
             encoder_args=("-c:v", "h264_videotoolbox", "-b:v", MACOS_VIDEO_BITRATE),
+            encoder="h264_videotoolbox",
+        )
+    if encoder == "libx264":
+        return RenderProfile(
+            supersample=DEFAULT_SUPERSAMPLE,
+            encoder_args=("-c:v", "libx264", "-crf"),
+            encoder="libx264",
+            preset=DEFAULT_X264_PRESET,
+            default_crf=DEFAULT_X264_CRF,
+        )
+    if probe_encoder("h264_videotoolbox"):
+        return RenderProfile(
+            supersample=MACOS_SUPERSAMPLE,
+            encoder_args=("-c:v", "h264_videotoolbox", "-b:v", MACOS_VIDEO_BITRATE),
+            encoder="h264_videotoolbox",
         )
     return RenderProfile(
         supersample=DEFAULT_SUPERSAMPLE,
         encoder_args=("-c:v", "libx264", "-crf"),
+        encoder="libx264",
+        preset=FALLBACK_X264_PRESET,
+        default_crf=FALLBACK_X264_CRF,
+        fallback_from="h264_videotoolbox",
     )
 
 
-def encoder_args(profile: RenderProfile, crf: int) -> list[str]:
-    """Build complete encoder arguments from a render profile.
+def encoder_args(profile: RenderProfile, crf: int | None = None) -> list[str]:
+    """Build complete FFmpeg encoder arguments from a render profile.
 
-    Input: selected platform profile and requested x264 CRF. Returns: FFmpeg encoder arguments;
-    CRF applies only to the retained non-macOS x264 path.
+    Input: selected render profile and optional x264 CRF override (`None` uses profile default).
+    Returns: FFmpeg encoder argument list; CRF and preset apply only to `libx264`.
     """
     if profile.encoder_args[1] == "libx264":
-        return [*profile.encoder_args, str(crf), "-preset", "medium"]
+        selected_crf = profile.default_crf if crf is None else crf
+        return [*profile.encoder_args, str(selected_crf), "-preset", profile.preset]
     return list(profile.encoder_args)
+
+
+def resolve_encoder_name(profile: RenderProfile) -> str:
+    """Return the active video encoder name from a RenderProfile.
+
+    Input: RenderProfile instance. Returns: encoder name string (e.g. 'libx264').
+    """
+    if profile.encoder:
+        return profile.encoder
+    if len(profile.encoder_args) >= 2 and profile.encoder_args[0] == "-c:v":
+        return profile.encoder_args[1]
+    return "unknown"
 
 
 def run(command: list[str]) -> None:
@@ -518,20 +594,21 @@ def _render_zoom_motion(
     fps: int,
     width: int,
     height: int,
-    crf: int,
+    crf: int | None,
     *,
     start_zoom: float,
     end_zoom: float,
     cx: float = 0.5,
     cy: float = 0.5,
     easing: str = "ease",
+    profile: RenderProfile | None = None,
 ) -> None:
     """Render an anti-jitter zoom-in or zoom-out clip from a single supersampled static base.
 
     The foreground is fit to touch at least one full axis of the base canvas at zoom=1.0,
     so zooming out stops cleanly at full-axis fit and never leaves 4-sided blur borders.
     """
-    profile = render_profile()
+    profile = profile or render_profile()
     render_width, render_height = even(width * profile.supersample), even(height * profile.supersample)
     peak_zoom = max(start_zoom, end_zoom)
     # Keep a modest overscan buffer for gentle moves; expand cleanly for larger close-up pulls.
@@ -572,16 +649,17 @@ def render_push(
     fps: int,
     width: int,
     height: int,
-    crf: int,
+    crf: int | None,
     *,
     focus: tuple[float, float, float] | None = None,
     easing: str = "ease",
+    profile: RenderProfile | None = None,
 ) -> None:
     """Render a smooth push-in (1.0 -> zoom) without 4-sided shrinkage or jitter."""
     cx, cy, end_zoom = focus or (0.5, 0.5, PUSH_MAX_ZOOM)
     _render_zoom_motion(
         source, output, duration, fps, width, height, crf,
-        start_zoom=1.0, end_zoom=end_zoom, cx=cx, cy=cy, easing=easing,
+        start_zoom=1.0, end_zoom=end_zoom, cx=cx, cy=cy, easing=easing, profile=profile,
     )
 
 
@@ -592,10 +670,11 @@ def render_pull(
     fps: int,
     width: int,
     height: int,
-    crf: int,
+    crf: int | None,
     *,
     focus: tuple[float, float, float] | None = None,
     easing: str = "ease",
+    profile: RenderProfile | None = None,
 ) -> None:
     """Render a smooth close-up pull-out (zoom -> 1.0) that stops at full-axis fit.
 
@@ -605,7 +684,7 @@ def render_pull(
     cx, cy, start_zoom = focus or (0.5, 0.5, PULL_MAX_ZOOM)
     _render_zoom_motion(
         source, output, duration, fps, width, height, crf,
-        start_zoom=start_zoom, end_zoom=1.0, cx=cx, cy=cy, easing=easing,
+        start_zoom=start_zoom, end_zoom=1.0, cx=cx, cy=cy, easing=easing, profile=profile,
     )
 
 
@@ -616,15 +695,16 @@ def render_scroll(
     fps: int,
     width: int,
     height: int,
-    crf: int,
+    crf: int | None,
     *,
     max_vps: float = DEFAULT_SCROLL_VIEWPORTS_PER_SEC,
     anchor: str = "top",
     region: tuple[float, float] | None = None,
+    profile: RenderProfile | None = None,
 ) -> ScrollWindow:
     """Render a top-to-bottom detail-image scroll at a fixed readable speed."""
     source_width, source_height = image_dimensions(source)
-    profile = render_profile()
+    profile = profile or render_profile()
     render_width, render_height = even(width * profile.supersample), even(height * profile.supersample)
     window = compute_scroll_window(
         source_width, source_height, render_width, render_height, duration,
@@ -637,7 +717,7 @@ def render_scroll(
         if need_crop:
             crop_source(source, cropped, window.crop_y, window.crop_h, source_width)
         if not window.can_scroll:
-            render_push(plate, output, duration, fps, width, height, crf)
+            render_push(plate, output, duration, fps, width, height, crf, profile=profile)
             return window
         crop_w, crop_h = image_dimensions(plate)
         foreground_width = even(render_width * SCROLL_FOREGROUND_WIDTH_SCALE)
@@ -667,15 +747,16 @@ def render_pan(
     fps: int,
     width: int,
     height: int,
-    crf: int,
+    crf: int | None,
     *,
     direction: str = "right",
     anchor: str = "center",
     cy: float | None = None,
+    profile: RenderProfile | None = None,
 ) -> PanPlan:
     """Render a horizontal camera scan over a wide or near-16:9 detail still image."""
     source_width, source_height = image_dimensions(source)
-    profile = render_profile()
+    profile = profile or render_profile()
     render_width = even(width * profile.supersample)
     render_height = even(height * profile.supersample)
     plan = compute_pan_plan(
@@ -683,7 +764,7 @@ def render_pan(
         direction=direction, anchor=anchor, cy=cy,
     )
     if not plan.can_pan:
-        render_push(source, output, duration, fps, width, height, crf)
+        render_push(source, output, duration, fps, width, height, crf, profile=profile)
         return plan
 
     pixels_per_sec = locked_pan_pixels_per_sec(render_width, plan.viewports_per_sec)
@@ -710,13 +791,17 @@ def render_pan_right(
     fps: int,
     width: int,
     height: int,
-    crf: int,
+    crf: int | None,
     *,
     anchor: str = "center",
     cy: float | None = None,
+    profile: RenderProfile | None = None,
 ) -> PanPlan:
     """Render a left-to-right camera scan (backward-compatible wrapper)."""
-    return render_pan(source, output, duration, fps, width, height, crf, direction="right", anchor=anchor, cy=cy)
+    return render_pan(
+        source, output, duration, fps, width, height, crf,
+        direction="right", anchor=anchor, cy=cy, profile=profile,
+    )
 
 
 def render_pan_left(
@@ -726,13 +811,17 @@ def render_pan_left(
     fps: int,
     width: int,
     height: int,
-    crf: int,
+    crf: int | None,
     *,
     anchor: str = "center",
     cy: float | None = None,
+    profile: RenderProfile | None = None,
 ) -> PanPlan:
     """Render a right-to-left camera scan."""
-    return render_pan(source, output, duration, fps, width, height, crf, direction="left", anchor=anchor, cy=cy)
+    return render_pan(
+        source, output, duration, fps, width, height, crf,
+        direction="left", anchor=anchor, cy=cy, profile=profile,
+    )
 
 
 def parse_focus(text: str | None, *, default_zoom: float = 1.4) -> tuple[float, float, float]:
@@ -792,9 +881,19 @@ def compute_focus_crop(
     return x, y, crop_w, crop_h
 
 
-def render_static(source: Path, output: Path, duration: float, fps: int, width: int, height: int, crf: int) -> None:
+def render_static(
+    source: Path,
+    output: Path,
+    duration: float,
+    fps: int,
+    width: int,
+    height: int,
+    crf: int | None,
+    *,
+    profile: RenderProfile | None = None,
+) -> None:
     """Render a still image scaled cleanly to canvas height with no zoom or motion."""
-    profile = render_profile()
+    profile = profile or render_profile()
     with tempfile.TemporaryDirectory(prefix="stable-motion-") as temp_dir:
         base = Path(temp_dir) / "base.png"
         base_filter = (
@@ -821,10 +920,11 @@ def render_focus(
     fps: int,
     width: int,
     height: int,
-    crf: int,
+    crf: int | None,
     *,
     focus: tuple[float, float, float] = (0.5, 0.5, 1.4),
     preserve_source_aspect: bool = False,
+    profile: RenderProfile | None = None,
 ) -> tuple[int, int, int, int]:
     """Render a static close-up crop focused on normalized region (x, y, zoom).
 
@@ -836,7 +936,7 @@ def render_focus(
         source_w, source_h, width, height, focus[0], focus[1], focus[2],
         preserve_source_aspect=preserve_source_aspect,
     )
-    profile = render_profile()
+    profile = profile or render_profile()
     with tempfile.TemporaryDirectory(prefix="stable-motion-") as temp_dir:
         cropped = Path(temp_dir) / "focus.png"
         fg_filter = (
@@ -879,7 +979,24 @@ def main() -> None:
     parser.add_argument("--fps", type=int, default=30)
     parser.add_argument("--width", type=int, default=1920)
     parser.add_argument("--height", type=int, default=1080)
-    parser.add_argument("--crf", type=int, default=17)
+    parser.add_argument(
+        "--crf",
+        type=int,
+        default=None,
+        help=(
+            f"CRF for libx264 (default: {DEFAULT_X264_CRF} for explicit libx264, "
+            f"{FALLBACK_X264_CRF} on auto fallback)"
+        ),
+    )
+    parser.add_argument(
+        "--encoder",
+        choices=ENCODER_CHOICES,
+        default="auto",
+        help=(
+            "Video encoder selection (auto runs a 1-frame h264_videotoolbox probe and "
+            f"falls back to libx264 -preset {FALLBACK_X264_PRESET} -crf {FALLBACK_X264_CRF} on failure)"
+        ),
+    )
     parser.add_argument(
         "--focus",
         default=None,
@@ -920,6 +1037,15 @@ def main() -> None:
     focus = parse_focus(args.focus, default_zoom=default_zoom) if args.mode in {"focus", "push", "pull"} else (0.5, 0.5, 1.4)
     scroll_anchor = args.anchor or "top"
     pan_anchor = args.anchor or "center"
+    profile = render_profile(encoder=args.encoder)
+    active_encoder = resolve_encoder_name(profile)
+    if profile.fallback_from and not args.probe:
+        chosen_crf = profile.default_crf if args.crf is None else args.crf
+        print(
+            f"[stable_motion] {profile.fallback_from} probe failed; "
+            f"falling back to {active_encoder} (-preset {profile.preset} -crf {chosen_crf})",
+            file=sys.stderr,
+        )
 
     if args.probe and args.mode == "focus":
         src_w, src_h = image_dimensions(args.source)
@@ -934,6 +1060,8 @@ def main() -> None:
             "crop": [cx, cy, cw, ch],
             "focus": list(focus),
             "preserve_aspect": args.preserve_aspect,
+            "encoder": active_encoder,
+            "encoder_fallback_from": profile.fallback_from,
         }, ensure_ascii=False))
         return
     if args.probe and args.mode in {"push", "pull"}:
@@ -947,15 +1075,22 @@ def main() -> None:
             "end_zoom": end_z,
             "focus_center": [focus[0], focus[1]],
             "easing": args.easing,
+            "encoder": active_encoder,
+            "encoder_fallback_from": profile.fallback_from,
         }, ensure_ascii=False))
         return
     if args.probe and args.mode == "static":
         src_w, src_h = image_dimensions(args.source)
-        print(json.dumps({"mode": "static", "source_w": src_w, "source_h": src_h}, ensure_ascii=False))
+        print(json.dumps({
+            "mode": "static",
+            "source_w": src_w,
+            "source_h": src_h,
+            "encoder": active_encoder,
+            "encoder_fallback_from": profile.fallback_from,
+        }, ensure_ascii=False))
         return
     if args.probe and args.mode in {"pan-right", "pan-left"}:
         src_w, src_h = image_dimensions(args.source)
-        profile = render_profile()
         render_w = even(args.width * profile.supersample)
         render_h = even(args.height * profile.supersample)
         direction = "left" if args.mode == "pan-left" else "right"
@@ -965,11 +1100,12 @@ def main() -> None:
         )
         payload = asdict(plan)
         payload["locked_vps"] = plan.viewports_per_sec
+        payload["encoder"] = active_encoder
+        payload["encoder_fallback_from"] = profile.fallback_from
         print(json.dumps(payload, ensure_ascii=False))
         return
     if args.probe or args.mode == "scroll":
         src_w, src_h = image_dimensions(args.source)
-        profile = render_profile()
         render_w, render_h = even(args.width * profile.supersample), even(args.height * profile.supersample)
         window = compute_scroll_window(
             src_w, src_h, render_w, render_h, args.duration,
@@ -979,44 +1115,55 @@ def main() -> None:
             payload = asdict(window)
             payload["region"] = list(window.region)
             payload["locked_vps"] = DEFAULT_SCROLL_VIEWPORTS_PER_SEC
+            payload["encoder"] = active_encoder
+            payload["encoder_fallback_from"] = profile.fallback_from
             print(json.dumps(payload, ensure_ascii=False))
             return
     if args.output is None:
         parser.error("--output is required unless --probe")
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.mode == "static":
-        render_static(args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf)
-        print(f"stable motion → {args.output} (static, {args.duration:.2f}s)")
+        render_static(
+            args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
+            profile=profile,
+        )
+        print(f"stable motion → {args.output} (static, {args.duration:.2f}s, {active_encoder})")
         return
     if args.mode == "focus":
         cx, cy, cw, ch = render_focus(
             args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
-            focus=focus, preserve_source_aspect=args.preserve_aspect,
+            focus=focus, preserve_source_aspect=args.preserve_aspect, profile=profile,
         )
         print(
             f"stable motion → {args.output} (focus, {args.duration:.2f}s, "
-            f"crop={cw}x{ch}+{cx}+{cy}, zoom={focus[2]:.2f}x)"
+            f"crop={cw}x{ch}+{cx}+{cy}, zoom={focus[2]:.2f}x, {active_encoder})"
         )
         return
     if args.mode == "push":
         render_push(
             args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
-            focus=focus, easing=args.easing,
+            focus=focus, easing=args.easing, profile=profile,
         )
-        print(f"stable motion → {args.output} (push, {args.duration:.2f}s, 1.00x→{focus[2]:.3f}x, {args.easing})")
+        print(
+            f"stable motion → {args.output} (push, {args.duration:.2f}s, "
+            f"1.00x→{focus[2]:.3f}x, {args.easing}, {active_encoder})"
+        )
         return
     if args.mode == "pull":
         render_pull(
             args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
-            focus=focus, easing=args.easing,
+            focus=focus, easing=args.easing, profile=profile,
         )
-        print(f"stable motion → {args.output} (pull, {args.duration:.2f}s, {focus[2]:.3f}x→1.00x, {args.easing})")
+        print(
+            f"stable motion → {args.output} (pull, {args.duration:.2f}s, "
+            f"{focus[2]:.3f}x→1.00x, {args.easing}, {active_encoder})"
+        )
         return
     if args.mode in {"pan-right", "pan-left"}:
         direction = "left" if args.mode == "pan-left" else "right"
         plan = render_pan(
             args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
-            direction=direction, anchor=pan_anchor,
+            direction=direction, anchor=pan_anchor, profile=profile,
         )
         motion_kind = (
             f"detail pan-{direction}" if plan.detail_zoom else f"pan-{direction}"
@@ -1024,18 +1171,18 @@ def main() -> None:
         print(
             f"stable motion → {args.output} ({motion_kind}, {args.duration:.2f}s, "
             f"travel={plan.travel}px, zoom={plan.zoom_factor:.2f}x, y={plan.y_offset}, "
-            f"{plan.viewports_per_sec:.2f} vp/s, hold {plan.hold_s:.2f}s)"
+            f"{plan.viewports_per_sec:.2f} vp/s, hold {plan.hold_s:.2f}s, {active_encoder})"
         )
         return
     window = render_scroll(
         args.source, args.output, args.duration, args.fps, args.width, args.height, args.crf,
-        max_vps=args.max_viewports_per_sec, anchor=scroll_anchor, region=region,
+        max_vps=args.max_viewports_per_sec, anchor=scroll_anchor, region=region, profile=profile,
     )
     motion_kind = "scroll" if window.can_scroll else "full-height push"
     print(
         f"stable motion → {args.output} ({motion_kind}, {args.duration:.2f}s, "
         f"crop y={window.crop_y} h={window.crop_h}, "
-        f"{window.viewports_per_sec:.2f} vp/s, hold {window.hold_s:.2f}s)"
+        f"{window.viewports_per_sec:.2f} vp/s, hold {window.hold_s:.2f}s, {active_encoder})"
     )
 
 

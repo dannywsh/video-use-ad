@@ -220,23 +220,128 @@ class PanPlanTests(unittest.TestCase):
 
 
 class RenderProfileTests(unittest.TestCase):
-    def test_macos_uses_reduced_supersampling_and_videotoolbox(self):
-        profile = S.render_profile("Darwin")
+    def test_auto_uses_videotoolbox_when_probe_succeeds(self):
+        with patch.object(S, "probe_encoder", return_value=True) as probe:
+            profile = S.render_profile(encoder="auto")
 
+        probe.assert_called_once_with("h264_videotoolbox")
         self.assertEqual(profile.supersample, S.MACOS_SUPERSAMPLE)
+        self.assertEqual(profile.encoder, "h264_videotoolbox")
+        self.assertIsNone(profile.fallback_from)
         self.assertEqual(
-            S.encoder_args(profile, 17),
+            S.encoder_args(profile, None),
             ["-c:v", "h264_videotoolbox", "-b:v", S.MACOS_VIDEO_BITRATE],
         )
 
-    def test_non_macos_retains_x264_and_two_times_supersampling(self):
-        profile = S.render_profile("Linux")
+    def test_auto_falls_back_to_libx264_fast_crf18_when_probe_fails(self):
+        with patch.object(S, "probe_encoder", return_value=False) as probe:
+            profile = S.render_profile(encoder="auto")
 
+        probe.assert_called_once_with("h264_videotoolbox")
         self.assertEqual(profile.supersample, S.DEFAULT_SUPERSAMPLE)
+        self.assertEqual(profile.encoder, "libx264")
+        self.assertEqual(profile.fallback_from, "h264_videotoolbox")
         self.assertEqual(
-            S.encoder_args(profile, 17),
+            S.encoder_args(profile, None),
+            ["-c:v", "libx264", "-crf", "18", "-preset", "fast"],
+        )
+        self.assertEqual(
+            S.encoder_args(profile, 20),
+            ["-c:v", "libx264", "-crf", "20", "-preset", "fast"],
+        )
+
+    def test_explicit_libx264_skips_probe_and_keeps_default_crf17_medium(self):
+        with patch.object(S, "probe_encoder") as probe:
+            profile = S.render_profile(encoder="libx264")
+
+        probe.assert_not_called()
+        self.assertEqual(profile.supersample, S.DEFAULT_SUPERSAMPLE)
+        self.assertEqual(profile.encoder, "libx264")
+        self.assertIsNone(profile.fallback_from)
+        self.assertEqual(
+            S.encoder_args(profile, None),
             ["-c:v", "libx264", "-crf", "17", "-preset", "medium"],
         )
+
+    def test_explicit_videotoolbox_skips_probe(self):
+        with patch.object(S, "probe_encoder") as probe:
+            profile = S.render_profile(encoder="h264_videotoolbox")
+
+        probe.assert_not_called()
+        self.assertEqual(profile.supersample, S.MACOS_SUPERSAMPLE)
+        self.assertEqual(profile.encoder, "h264_videotoolbox")
+        self.assertIsNone(profile.fallback_from)
+
+    def test_render_profile_rejects_unknown_encoder(self):
+        with self.assertRaises(ValueError):
+            S.render_profile(encoder="hevc_magic")
+
+    def test_probe_encoder_runs_one_frame_black_test_and_handles_failure(self):
+        ok = subprocess.CompletedProcess([], 0)
+        fail_187 = subprocess.CompletedProcess([], 187)
+        with patch.object(S.subprocess, "run", return_value=ok) as mock_run:
+            self.assertTrue(S.probe_encoder("h264_videotoolbox"))
+        cmd = mock_run.call_args.args[0]
+        self.assertIn("color=black:s=64x64:d=0.1", cmd)
+        self.assertIn("h264_videotoolbox", cmd)
+        self.assertIn("-frames:v", cmd)
+        self.assertIn("1", cmd)
+
+        with patch.object(S.subprocess, "run", return_value=fail_187):
+            self.assertFalse(S.probe_encoder("h264_videotoolbox"))
+
+        with patch.object(S.subprocess, "run", side_effect=OSError("ffmpeg missing")):
+            self.assertFalse(S.probe_encoder("h264_videotoolbox"))
+
+    def test_cli_exposes_encoder_option_and_rejects_invalid_value(self):
+        helper = Path(__file__).parents[1] / "helpers" / "stable_motion.py"
+        help_res = subprocess.run(
+            [sys.executable, str(helper), "--help"],
+            check=True,
+            capture_output=True,
+            text=True,
+        )
+        self.assertIn("--encoder", help_res.stdout)
+        self.assertIn("auto", help_res.stdout)
+        self.assertIn("libx264", help_res.stdout)
+        self.assertIn("h264_videotoolbox", help_res.stdout)
+
+        bad_res = subprocess.run(
+            [sys.executable, str(helper), "missing.jpg", "--encoder", "nvenc", "--duration", "1"],
+            capture_output=True,
+            text=True,
+        )
+        self.assertEqual(bad_res.returncode, 2)
+        self.assertIn("invalid choice", bad_res.stderr)
+
+    def test_main_resolves_profile_once_and_warns_on_fallback(self):
+        fallback_profile = S.RenderProfile(
+            supersample=S.DEFAULT_SUPERSAMPLE,
+            encoder_args=("-c:v", "libx264", "-crf"),
+            encoder="libx264",
+            preset=S.FALLBACK_X264_PRESET,
+            default_crf=S.FALLBACK_X264_CRF,
+            fallback_from="h264_videotoolbox",
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            image = Path(tmp) / "img.png"
+            out = Path(tmp) / "out.mp4"
+            Image.new("RGB", (640, 360), (40, 80, 120)).save(image)
+            with (
+                patch.object(S, "render_profile", return_value=fallback_profile) as mock_profile,
+                patch.object(S, "render_static") as mock_render,
+                patch.object(sys, "argv", [
+                    "stable_motion.py", str(image), "-o", str(out),
+                    "--mode", "static", "--duration", "1", "--encoder", "auto",
+                ]),
+                patch("sys.stderr") as mock_stderr,
+            ):
+                S.main()
+
+        mock_profile.assert_called_once_with(encoder="auto")
+        self.assertIs(mock_render.call_args.kwargs["profile"], fallback_profile)
+        stderr_output = "".join(call.args[0] for call in mock_stderr.write.call_args_list)
+        self.assertIn("falling back to libx264 (-preset fast -crf 18)", stderr_output)
 
     def test_push_foreground_reaches_viewport_height_at_max_zoom(self):
         self.assertAlmostEqual(S.PUSH_FOREGROUND_SCALE * S.PUSH_MAX_ZOOM, 1.0)

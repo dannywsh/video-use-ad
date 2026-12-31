@@ -149,7 +149,7 @@ $env:TEMP = "<edit>/tmp"
 - **`biliup_ticket_images.py`**：调用 `biliup goods ticket-images` 免登录下载票务官方图至 `<edit>/ticket_assets` 并写 `ticket_images.json`（支持 `--list-only`、`--detail-only`）。
 - **`lottery_goods.py` / `lottery_cards.py`**：一番赏／魔力赏接口采集与 1080×1920、30fps 竖屏商品卡渲染。
 - **`inventory_stills.py`**：列出静图、为长图画 y 刻度总览（`--y-tick 100` 取更细刻度）、按人工选定窗口整宽裁切（默认 `--pad 16`，精确边界可传 `--pad 0`），并输出供 `stable_motion.py --region` 使用的 `region`。禁止自动 16:9 等分、颜色空隙或 OCR 切片。
-- **`stable_motion.py`**：静图无抖动运动渲染（`static` / `focus` / `push` / `pull` / `pan-right` / `pan-left` / `scroll`），全部模式支持 `--probe` 预检。macOS 用 1.5× 画布 + Lanczos + `h264_videotoolbox`，其他平台用 2× 画布 + `libx264` CRF。
+- **`stable_motion.py`**：静图无抖动运动渲染（`static` / `focus` / `push` / `pull` / `pan-right` / `pan-left` / `scroll`），全部模式支持 `--probe` 预检。支持 `--encoder auto|libx264|h264_videotoolbox`（默认 `auto`）：启动前先对 `h264_videotoolbox` 跑 1 帧空测（`color=black:s=64x64:d=0.1`），可用时使用 1.5× 画布 + Lanczos + `h264_videotoolbox`，失败时自动回退 2× 画布 + `libx264`（`-preset fast -crf 18`），不依赖 `platform.system()` 判断，也无需手写编码器包装脚本。
 - **`bilibili_src.py`**：B站素材检索（`search`）、水印抽帧探测（`probe-frames`，**使用 B站视频前必做多模态目检**）、音频／视频下载（`download`，视频流须加 `--cookies-from-browser <chrome|firefox|edge|safari|brave>`，匿名仅音频可用）。
 - **`transitions.py`**：拼接已渲染片段，支持 `--type`、`--duration`、`--joins fade:0.4,cut,fadeblack:0.5`、`--an`（后续混音替换音轨）。默认 `--keep-duration` 在出点补足 handle 以对齐既有 TTS/SRT；仅重做口播与字幕时才用 `--no-keep-duration`。纯硬切保持无损 `-c copy`。
 - **`tts.py`**：AI 配音，`--provider fish|elevenlabs`（默认 `fish`）。输出路径必须落在 `<edit>/voiceover/`。
@@ -262,7 +262,14 @@ $env:TEMP = "<edit>/tmp"
 
 #### 静图分镜模式与用法
 
-统一通过 `<skill_root>/helpers/stable_motion.py` 生成所有静图分镜，按镜头意图选模式，**不要对所有图片强制推镜**，也不要自拼逐帧缩放滤镜。
+统一通过 `<skill_root>/helpers/stable_motion.py` 生成所有静图分镜，按镜头意图选模式，**不要对所有图片强制推镜**。
+
+> **硬规则：禁止绕过 `stable_motion.py` 手写 1× FFmpeg `zoompan` 替代慢推拉**
+> - 若在 macOS 沙盒／无头会话遇到 `h264_videotoolbox` 不可用（如退出码 187），应使用 `stable_motion.py --encoder auto`（自动 1 帧空测回退 `libx264 -preset fast -crf 18`）或显式传入 `--encoder libx264`，禁止临时编写替代包装脚本或直接改写 1× `zoompan`。
+> - FFmpeg `zoompan` 内部按输入图整数像素截断 `x`、`y`、`iw/zoom`，把 `s=2880x1620` 放在输出端超采样无法补回亚像素精度，慢速推拉会出现明显停顿-跳变抖动和轻微伸缩。
+> - 若因特殊故障确实需要兜底渲染，仅允许以下任一亚像素方案：
+>   1. **Python 浮点重采样管道（优先）**：用 Pillow `im.resize((W, H), Image.Resampling.LANCZOS, box=(x0, y0, x1, y1))`（浮点 `box` 坐标）或 OpenCV `cv2.warpAffine` 逐帧管道喂给 `ffmpeg -f rawvideo`。
+>   2. **高倍预放大后再用 FFmpeg `zoompan`**：必须在 `zoompan` **之前**将输入底图放大至至少 3×–4×（如 `5760×3240`），再在输出端 `scale=1920:1080:flags=lanczos`。
 
 | 模式 | 适用场景 | 关键参数 |
 |---|---|---|
